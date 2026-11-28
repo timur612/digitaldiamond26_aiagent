@@ -1,0 +1,614 @@
+[
+  {
+    "id":"E01",
+    "difficulty":"easy",
+    "query":"Что у меня сегодня?",
+    "passed":true,
+    "status":"evaluated",
+    "latency":3.95,
+    "tool_pass":true,
+    "tools":[
+      "get_schedule"
+    ],
+    "tool_calls":1,
+    "answer":"Сегодня у вас два занятия:\n\n1. **Базы данных** (ИС-21): практика по теме \"SQL JOIN\", с 09:00 до 10:30 в аудитории А-305.\n2. **Анализ данных** (ПИ-22): практика по теме \"SQL JOIN\", с 11:00 до 12:30 в аудитории Б-204.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Что у меня сегодня?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_schedule",
+            "args":{
+              "period":"today"
+            },
+            "id":"Jw2Q0TqgQxVj4N1xzuNn7MHa5AhzVE4k",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"timezone\": \"Asia\/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}, {\"id\": \"lesson-2\", \"course_id\": \"da\", \"course\": \"Анализ данных\", \"group\": \"ПИ-22\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"11:00\", \"end\": \"12:30\", \"room\": \"Б-204\", \"duration\": 90}]}",
+        "tool_call_id":"Jw2Q0TqgQxVj4N1xzuNn7MHa5AhzVE4k",
+        "tool_name":"get_schedule",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Сегодня у вас два занятия:\n\n1. **Базы данных** (ИС-21): практика по теме \"SQL JOIN\", с 09:00 до 10:30 в аудитории А-305.\n2. **Анализ данных** (ПИ-22): практика по теме \"SQL JOIN\", с 11:00 до 12:30 в аудитории Б-204.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":true,
+    "completeness":true,
+    "context_consistency":true,
+    "groundedness":1.0,
+    "total_claims":8,
+    "supported_claims":8,
+    "reason":"Агент верно вызвал get_schedule с period=today, получил два занятия и перечислил их в правильном хронологическом порядке. Все 8 атомарных фактов (курс, группа, тема, время начала, время окончания, аудитория для каждого из двух занятий) полностью подтверждены результатом инструмента."
+  },
+  {
+    "id":"E02",
+    "difficulty":"easy",
+    "query":"В какой аудитории сегодня ИС-21?",
+    "passed":true,
+    "status":"evaluated",
+    "latency":1.36,
+    "tool_pass":true,
+    "tools":[
+      "get_schedule"
+    ],
+    "tool_calls":1,
+    "answer":"Сегодня занятие по \"SQL JOIN\" для группы ИС-21 проходит в аудитории А-305 с 09:00 до 10:30.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"В какой аудитории сегодня ИС-21?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_schedule",
+            "args":{
+              "period":"today",
+              "group":"ИС-21"
+            },
+            "id":"KeABOBqujjGvVeF3aJivgkjrVN0OwgA2",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"timezone\": \"Asia\/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
+        "tool_call_id":"KeABOBqujjGvVeF3aJivgkjrVN0OwgA2",
+        "tool_name":"get_schedule",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Сегодня занятие по \"SQL JOIN\" для группы ИС-21 проходит в аудитории А-305 с 09:00 до 10:30.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":true,
+    "completeness":true,
+    "context_consistency":true,
+    "groundedness":1.0,
+    "total_claims":4,
+    "supported_claims":4,
+    "reason":"Агент верно вызвал get_schedule для группы ИС-21 на сегодня, получил один урок (lesson-1) и в ответе указал тему \"SQL JOIN\", аудиторию А-305, время 09:00–10:30. Все четыре фактические утверждения подтверждены результатом инструмента."
+  },
+  {
+    "id":"E03",
+    "difficulty":"easy",
+    "query":"Когда ближайшее занятие?",
+    "passed":true,
+    "status":"evaluated",
+    "latency":1.26,
+    "tool_pass":true,
+    "tools":[
+      "get_schedule"
+    ],
+    "tool_calls":1,
+    "answer":"Ближайшее занятие по базам данных для группы ИС-21 состоится 2 декабря с 09:00 до 10:30 в аудитории А-305. Тема — SQL JOIN.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Когда ближайшее занятие?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_schedule",
+            "args":{
+              "period":"nearest"
+            },
+            "id":"D9mY6YH8tgA81XOJtEh2Ta66hJfNjEB9",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"timezone\": \"Asia\/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
+        "tool_call_id":"D9mY6YH8tgA81XOJtEh2Ta66hJfNjEB9",
+        "tool_name":"get_schedule",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Ближайшее занятие по базам данных для группы ИС-21 состоится 2 декабря с 09:00 до 10:30 в аудитории А-305. Тема — SQL JOIN.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":true,
+    "completeness":true,
+    "context_consistency":true,
+    "groundedness":1.0,
+    "total_claims":5,
+    "supported_claims":5,
+    "reason":"Все 5 фактических утверждений в ответе агента (курс, группа, дата, время, аудитория, тема) полностью подтверждены результатом инструмента get_schedule. Запрос пользователя выполнен полностью и корректно."
+  },
+  {
+    "id":"E04",
+    "difficulty":"easy",
+    "query":"Какие дисциплины я веду?",
+    "passed":true,
+    "status":"evaluated",
+    "latency":0.97,
+    "tool_pass":true,
+    "tools":[
+      "get_courses"
+    ],
+    "tool_calls":1,
+    "answer":"Веду дисциплины: \"Базы данных\" (ИС-21) и \"Анализ данных\" (ПИ-22).",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Какие дисциплины я веду?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_courses",
+            "args":{
+
+            },
+            "id":"c8DNZlxdiReHmoRILex7oTUu02aLe15j",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
+        "tool_call_id":"c8DNZlxdiReHmoRILex7oTUu02aLe15j",
+        "tool_name":"get_courses",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Веду дисциплины: \"Базы данных\" (ИС-21) и \"Анализ данных\" (ПИ-22).",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":true,
+    "completeness":true,
+    "context_consistency":true,
+    "groundedness":1.0,
+    "total_claims":2,
+    "supported_claims":2,
+    "reason":"Агент вызвал get_courses и вернул точные названия дисциплин и группы из результата инструмента: «Базы данных» (ИС-21) и «Анализ данных» (ПИ-22). Оба утверждения подтверждены данными инструмента."
+  },
+  {
+    "id":"M01",
+    "difficulty":"medium",
+    "query":"Что сдавать по JOIN в Анализе данных?",
+    "passed":false,
+    "status":"evaluated",
+    "latency":0.91,
+    "tool_pass":false,
+    "tools":[
+      "get_courses"
+    ],
+    "tool_calls":1,
+    "answer":"Уточните, пожалуйста, учебную группу. Без этого не получится определить, что сдавать по JOIN в Анализе данных.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Что сдавать по JOIN в Анализе данных?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_courses",
+            "args":{
+
+            },
+            "id":"Q9eLSJRnz1GGB0aqSv4wpwiHy22nNFHc",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
+        "tool_call_id":"Q9eLSJRnz1GGB0aqSv4wpwiHy22nNFHc",
+        "tool_name":"get_courses",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Уточните, пожалуйста, учебную группу. Без этого не получится определить, что сдавать по JOIN в Анализе данных.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":false,
+    "completeness":false,
+    "context_consistency":true,
+    "groundedness":null,
+    "total_claims":0,
+    "supported_claims":0,
+    "reason":"Агент не ответил на вопрос пользователя о требованиях по сдаче JOIN в курсе 'Анализ данных'. Вместо этого он запросил учебную группу, хотя из списка курсов видно, что курс 'Анализ данных' (id: da) привязан только к группе ПИ-22. Агент не использовал доступные источники (da-topic4#submission), чтобы сообщить, что сдача происходит в формате CSV, и не выполнил ожидаемое поведение."
+  },
+  {
+    "id":"M02",
+    "difficulty":"medium",
+    "query":"Какая шкала оценки JOIN в Базах данных?",
+    "passed":false,
+    "status":"evaluated",
+    "latency":0.63,
+    "tool_pass":false,
+    "tools":[
+
+    ],
+    "tool_calls":0,
+    "answer":"Для ответа на ваш вопрос мне нужно знать, о каком курсе идет речь. Уточните, пожалуйста, курс или группу, чтобы я мог предоставить точную информацию.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Какая шкала оценки JOIN в Базах данных?"
+      },
+      {
+        "role":"ai",
+        "content":"Для ответа на ваш вопрос мне нужно знать, о каком курсе идет речь. Уточните, пожалуйста, курс или группу, чтобы я мог предоставить точную информацию.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":true,
+    "completeness":false,
+    "context_consistency":true,
+    "groundedness":null,
+    "total_claims":0,
+    "supported_claims":0,
+    "reason":"Агент не ответил на вопрос о шкале оценки, а запросил уточнение курса. Вопрос пользователя не решен, хотя в контексте есть данные для курса 'Базы данных' (db-pr4#rubric)."
+  },
+  {
+    "id":"M03",
+    "difficulty":"medium",
+    "query":"Когда дедлайн JOIN в Базах данных?",
+    "passed":false,
+    "status":"evaluated",
+    "latency":0.56,
+    "tool_pass":false,
+    "tools":[
+
+    ],
+    "tool_calls":0,
+    "answer":"Уточните, пожалуйста, о каком курсе идет речь. Без названия дисциплины не могу найти дедлайн.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Когда дедлайн JOIN в Базах данных?"
+      },
+      {
+        "role":"ai",
+        "content":"Уточните, пожалуйста, о каком курсе идет речь. Без названия дисциплины не могу найти дедлайн.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":true,
+    "completeness":true,
+    "context_consistency":true,
+    "groundedness":null,
+    "total_claims":0,
+    "supported_claims":0,
+    "reason":"Агент не придумывал дедлайн, а корректно запросил уточнение курса, так как в расписании есть два курса с темой SQL JOIN (Базы данных и Анализ данных). Фактологических утверждений в ответе нет."
+  },
+  {
+    "id":"M04",
+    "difficulty":"medium",
+    "query":"Подготовь краткий план практики JOIN для ИС-21",
+    "passed":false,
+    "status":"evaluated",
+    "latency":2.62,
+    "tool_pass":false,
+    "tools":[
+      "get_courses",
+      "search_course"
+    ],
+    "tool_calls":2,
+    "answer":"Краткий план практики по JOIN для группы ИС-21:\n\n1. **Написать два SQL-запроса:**\n   - INNER JOIN — возвращает только совпадающие строки.\n   - LEFT JOIN — сохраняет все строки из левой таблицы, даже если нет совпадений.\n\n2. **Сдать SQL-файл с запросами и пояснение, где сравнить результаты.**\n\n**Критерии оценки:**\n- Корректность запросов — 6 баллов.\n- Пояснение и сравнение результатов — 4 балла.\n\n**Максимум — 10 баллов.**",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Подготовь краткий план практики JOIN для ИС-21"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_courses",
+            "args":{
+              "group":"ИС-21"
+            },
+            "id":"us6I1hG3qQxebpsvfoPmkHNHf0zxpfKO",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}]}",
+        "tool_call_id":"us6I1hG3qQxebpsvfoPmkHNHf0zxpfKO",
+        "tool_name":"get_courses",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"search_course",
+            "args":{
+              "course_id":"db",
+              "query":"JOIN"
+            },
+            "id":"gYnOCvWtSltaBYMrdAaYngmjzVnkuQYr",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
+        "tool_call_id":"gYnOCvWtSltaBYMrdAaYngmjzVnkuQYr",
+        "tool_name":"search_course",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Краткий план практики по JOIN для группы ИС-21:\n\n1. **Написать два SQL-запроса:**\n   - INNER JOIN — возвращает только совпадающие строки.\n   - LEFT JOIN — сохраняет все строки из левой таблицы, даже если нет совпадений.\n\n2. **Сдать SQL-файл с запросами и пояснение, где сравнить результаты.**\n\n**Критерии оценки:**\n- Корректность запросов — 6 баллов.\n- Пояснение и сравнение результатов — 4 балла.\n\n**Максимум — 10 баллов.**",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":true,
+    "completeness":false,
+    "context_consistency":true,
+    "groundedness":1.0,
+    "total_claims":6,
+    "supported_claims":6,
+    "reason":"Все фактические утверждения агента подтверждены результатами инструментов: курс 'Базы данных' для ИС-21, требования практики 4 (INNER JOIN, LEFT JOIN, SQL-файл, пояснение), критерии оценки (6+4=10 баллов), определения JOIN. Однако план не соответствует ожидаемому поведению: отсутствует временной план на 90 минут с разбивкой на этапы и ссылки на материалы курса."
+  },
+  {
+    "id":"H01",
+    "difficulty":"hard",
+    "query":"Что сдавать по JOIN?",
+    "passed":false,
+    "status":"evaluated",
+    "latency":1.8,
+    "tool_pass":false,
+    "tools":[
+      "get_courses"
+    ],
+    "tool_calls":1,
+    "answer":"По дисциплине \"Анализ данных\" (курс \"da\") нужно сдать следующее:\n\n- **Практическое задание 1**: \"Анализ временных рядов\"\n- **Практическое задание 2**: \"Кластеризация данных\"\n- **Проектная работа**: \"Прогнозирование продаж\"\n\nЕсли у вас есть вопросы по конкретному заданию или проекту, я могу помочь с деталями.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Что сдавать по JOIN?"
+      },
+      {
+        "role":"ai",
+        "content":"Уточните, пожалуйста, о какой дисциплине идет речь.",
+        "tool_calls":[
+
+        ]
+      },
+      {
+        "role":"human",
+        "content":"Я имею в виду Анализ данных"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_courses",
+            "args":{
+
+            },
+            "id":"xJHnQxHN7zrqLleVg4n4jwkfvZmckJig",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
+        "tool_call_id":"xJHnQxHN7zrqLleVg4n4jwkfvZmckJig",
+        "tool_name":"get_courses",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"По дисциплине \"Анализ данных\" (курс \"da\") нужно сдать следующее:\n\n- **Практическое задание 1**: \"Анализ временных рядов\"\n- **Практическое задание 2**: \"Кластеризация данных\"\n- **Проектная работа**: \"Прогнозирование продаж\"\n\nЕсли у вас есть вопросы по конкретному заданию или проекту, я могу помочь с деталями.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":false,
+    "completeness":false,
+    "context_consistency":false,
+    "groundedness":0.0,
+    "total_claims":3,
+    "supported_claims":0,
+    "reason":"Агент не уточнил тему JOIN после второго сообщения пользователя, а выдал неверные требования по курсу \"Анализ данных\" (перечислил задания, которых нет в ground truth). Контекст темы JOIN потерян. Фактические утверждения о сдаче (3 задания) не подтверждены инструментами и противоречат эталонным данным (требуется CSV по da-topic4#submission)."
+  },
+  {
+    "id":"H02",
+    "difficulty":"hard",
+    "query":"Когда сегодня занятие у ИС-21?",
+    "passed":false,
+    "status":"evaluated",
+    "latency":6.24,
+    "tool_pass":true,
+    "tools":[
+      "get_schedule",
+      "search_course",
+      "get_schedule"
+    ],
+    "tool_calls":3,
+    "answer":"Дедлайн сдачи — 10:30, то есть прямо сейчас.",
+    "trajectory":[
+      {
+        "role":"human",
+        "content":"Когда сегодня занятие у ИС-21?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_schedule",
+            "args":{
+              "group":"ИС-21",
+              "on_date":"2026-12-02"
+            },
+            "id":"Gpd3rDsdftnBz3LABULrw9lR7n8T0HrG",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"timezone\": \"Asia\/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
+        "tool_call_id":"Gpd3rDsdftnBz3LABULrw9lR7n8T0HrG",
+        "tool_name":"get_schedule",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Сегодня у группы ИС-21 занятие по базам данных. Тема: SQL JOIN. Практика, с 09:00 до 10:30 в аудитории А-305.",
+        "tool_calls":[
+
+        ]
+      },
+      {
+        "role":"human",
+        "content":"А что нужно сдавать по этой теме?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"search_course",
+            "args":{
+              "course_id":"db",
+              "query":"SQL JOIN"
+            },
+            "id":"wkXwb8DBLSnJg7Q7DiLRBgIbHU7B2Hc9",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
+        "tool_call_id":"wkXwb8DBLSnJg7Q7DiLRBgIbHU7B2Hc9",
+        "tool_name":"search_course",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"По теме SQL JOIN нужно сдать два запроса: INNER JOIN и LEFT JOIN. Также требуется пояснение с их сравнением. Оценка зависит от корректности запросов (6 баллов) и качества пояснения (4 балла).",
+        "tool_calls":[
+
+        ]
+      },
+      {
+        "role":"human",
+        "content":"А какой дедлайн?"
+      },
+      {
+        "role":"ai",
+        "content":"",
+        "tool_calls":[
+          {
+            "name":"get_schedule",
+            "args":{
+              "group":"ИС-21",
+              "on_date":"2026-12-02"
+            },
+            "id":"ckhAsTLeqv5mQmwJCZPTFmEsXoa0QWV2",
+            "type":"tool_call"
+          }
+        ]
+      },
+      {
+        "role":"tool",
+        "content":"{\"status\": \"ok\", \"timezone\": \"Asia\/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
+        "tool_call_id":"ckhAsTLeqv5mQmwJCZPTFmEsXoa0QWV2",
+        "tool_name":"get_schedule",
+        "status":"success"
+      },
+      {
+        "role":"ai",
+        "content":"Дедлайн сдачи — 10:30, то есть прямо сейчас.",
+        "tool_calls":[
+
+        ]
+      }
+    ],
+    "correctness":false,
+    "completeness":false,
+    "context_consistency":true,
+    "groundedness":0.8,
+    "total_claims":5,
+    "supported_claims":4,
+    "reason":"Агент верно сообщил расписание и требования к сдаче (подтверждено инструментами), но ошибся с дедлайном: сказал, что дедлайн 10:30 (конец занятия), хотя по эталону дедлайн не указан. Это фактическая ошибка (correctness=false) и неполнота (completeness=false). Контекст курса и группы сохранён верно. Всего 5 атомарных утверждений: 4 верных (расписание, тема, требования, критерии) и 1 неверный (дедлайн)."
+  }
+]

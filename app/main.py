@@ -1,0 +1,148 @@
+import sqlite3
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from . import approvals, auth
+from .conversation_graph import TurnContext, create_conversation_graph
+from .conversations import conversation_turn, create_conversation
+from .db import Conflict, Database, Forbidden, NotFound, teaching_pairs
+from .intent import choose_action, load_examples
+from .llm import LLM, ModelError
+from .model import AgentRequest, ConversationStart, ConversationTurn, IntentRequest, Login, PreviewRevision
+from .orchestartor import create_graph
+from .tools.draft import revise_text
+
+bearer = HTTPBearer(auto_error=False)
+Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+ERROR_STATUS = {Forbidden: 403, NotFound: 404, Conflict: 409, ModelError: 502, sqlite3.Error: 503}
+
+
+def unauthorized(message: str):
+    return HTTPException(401, message, headers={"WWW-Authenticate": "Bearer"})
+
+
+def create_app(
+    db: Database | None = None, model: Callable[[], LLM] = LLM, *,
+    agent_config: Callable[[], RunnableConfig] | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> FastAPI:
+    load_dotenv()
+    db = db if db is not None else Database()
+    graph = create_graph(db, model)
+    current_time = clock or (lambda: datetime.now(ZoneInfo("Asia/Yakutsk")))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        db.initialize()
+        with SqliteSaver.from_conn_string(str(db.path)) as checkpointer:
+            app.state.conversation_graph = create_conversation_graph(db, model, graph, checkpointer)
+            yield
+
+    app = FastAPI(title="Lectra AI", lifespan=lifespan)
+
+    async def application_error(_: Request, exc: Exception):
+        error_type = next(error for error in ERROR_STATUS if isinstance(exc, error))
+        detail = "База данных недоступна" if error_type is sqlite3.Error else str(exc)
+        return JSONResponse({"detail": detail}, status_code=ERROR_STATUS[error_type])
+
+    for error in ERROR_STATUS:
+        app.add_exception_handler(error, application_error)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError):
+        errors = [{"loc": item["loc"], "msg": item["msg"], "type": item["type"]} for item in exc.errors()]
+        return JSONResponse({"detail": errors}, status_code=422)
+
+    def current_teacher(credentials: Credentials):
+        if credentials is None:
+            raise unauthorized("Требуется вход")
+        teacher = auth.teacher_for_token(db, credentials.credentials)
+        if teacher is None:
+            raise unauthorized("Сессия недействительна или истекла")
+        return dict(teacher)
+
+    @app.post("/auth/login")
+    def login(body: Login, response: Response):
+        token = auth.login(db, body.username, body.password)
+        if token is None:
+            raise unauthorized("Неверный логин или пароль")
+        response.headers["Cache-Control"] = "no-store"
+        return {"access_token": token, "token_type": "bearer", "expires_in": auth.SESSION_SECONDS}
+
+    @app.post("/auth/logout", status_code=204, dependencies=[Depends(current_teacher)])
+    def logout(credentials: Credentials):
+        with db.connect(write=True) as connection:
+            connection.execute(
+                "DELETE FROM sessions WHERE token_hash = ?", (auth.token_hash(credentials.credentials),)
+            )
+
+    @app.get("/me")
+    def me(teacher: dict = Depends(current_teacher)):
+        pairs = teaching_pairs(db, teacher["id"])
+        return {"username": teacher["username"], "teaching": [
+            {key: value for key, value in pair.items() if key != "allowed"} for pair in pairs
+        ]}
+
+    @app.post("/agent")
+    def run_agent(body: AgentRequest, teacher: dict = Depends(current_teacher)):
+        config = agent_config() if agent_config else None
+        state = graph.invoke({"request": body, "teacher_id": teacher["id"]}, config=config)
+        return state["result"]
+
+    @app.post("/agent/intent", dependencies=[Depends(current_teacher)])
+    def suggest_action(body: IntentRequest):
+        action = choose_action(model(), body.text, load_examples())
+        return {"action": action or "clarify"}
+
+    @app.post("/conversations", status_code=201)
+    def start_conversation(body: ConversationStart | None = None, teacher: dict = Depends(current_teacher)):
+        approval_id = body.approval_id.hex if body and body.approval_id else None
+        return {"thread_id": create_conversation(db, teacher["id"], approval_id)}
+
+    @app.post("/conversations/{thread_id}/turns")
+    def send_turn(thread_id: UUID, body: ConversationTurn, teacher: dict = Depends(current_teacher)):
+        with conversation_turn(db, teacher["id"], thread_id.hex) as initial_draft_id:
+            config = agent_config() if agent_config else {}
+            config = {**config, "configurable": {**config.get("configurable", {}), "thread_id": thread_id.hex}}
+            state = app.state.conversation_graph.invoke(
+                {"trigger": True}, config=config, durability="sync",
+                context=TurnContext(teacher["id"], body, current_time(), initial_draft_id),
+            )
+            return state["response"]
+
+    @app.get("/approvals/{approval_id}")
+    def get_preview(approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        return approvals.get_preview(db, teacher["id"], approval_id.hex)
+
+    @app.patch("/approvals/{approval_id}")
+    def revise_preview(approval_id: UUID, changes: PreviewRevision, teacher: dict = Depends(current_teacher)):
+        current = approvals.get_preview(db, teacher["id"], approval_id.hex)
+        approvals.require_editable(current)
+        body = revise_text(current["preview"]["body"], changes.instructions, model) if changes.instructions else None
+        due_at = changes.due_at.isoformat() if changes.due_at else None
+        return approvals.revise(db, teacher["id"], approval_id.hex, body=body, due_at=due_at)
+
+    @app.post("/approvals/{approval_id}/confirm")
+    def confirm(approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        return approvals.decide(db, teacher["id"], approval_id.hex, approve=True)
+
+    @app.post("/approvals/{approval_id}/cancel")
+    def cancel(approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        return approvals.decide(db, teacher["id"], approval_id.hex, approve=False)
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,139 @@
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from .model import Scope
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS teachers (
+    id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES teachers(id),
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS courses (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS study_groups (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS teaching_access (
+    teacher_id INTEGER NOT NULL REFERENCES teachers(id),
+    course_id TEXT NOT NULL REFERENCES courses(id),
+    group_id TEXT NOT NULL REFERENCES study_groups(id),
+    PRIMARY KEY (teacher_id, course_id, group_id)
+);
+CREATE TABLE IF NOT EXISTS lessons (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL REFERENCES courses(id),
+    group_id TEXT NOT NULL REFERENCES study_groups(id),
+    day TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL,
+    title TEXT NOT NULL, kind TEXT NOT NULL, room TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL REFERENCES courses(id),
+    group_id TEXT NOT NULL REFERENCES study_groups(id),
+    kind TEXT NOT NULL CHECK (kind IN ('lecture', 'assignment')),
+    title TEXT NOT NULL, body TEXT NOT NULL, rubric TEXT, due_at TEXT,
+    embedding BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lessons_scope ON lessons(course_id, group_id, day);
+CREATE INDEX IF NOT EXISTS documents_scope ON documents(course_id, group_id, kind);
+CREATE TABLE IF NOT EXISTS approvals (
+    id TEXT PRIMARY KEY,
+    teacher_id INTEGER NOT NULL REFERENCES teachers(id),
+    course_id TEXT NOT NULL REFERENCES courses(id),
+    group_id TEXT NOT NULL REFERENCES study_groups(id),
+    action TEXT NOT NULL CHECK (action IN ('draft', 'review')),
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY REFERENCES approvals(id),
+    assignment_id TEXT NOT NULL REFERENCES documents(id),
+    submission_ref TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS announcements (
+    id TEXT PRIMARY KEY REFERENCES approvals(id),
+    course_id TEXT NOT NULL REFERENCES courses(id),
+    group_id TEXT NOT NULL REFERENCES study_groups(id),
+    title TEXT NOT NULL, body TEXT NOT NULL, event_date TEXT
+);
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES teachers(id),
+    initial_draft_id TEXT REFERENCES approvals(id), lease_token TEXT, lease_until INTEGER
+);
+"""
+
+
+class Forbidden(Exception):
+    pass
+
+
+class NotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+class Database:
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path or os.getenv("LECTRA_DB_PATH", "lectra.sqlite3"))
+
+    @contextmanager
+    def connect(self, *, write: bool = False):
+        connection = sqlite3.connect(self.path)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield connection
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def initialize(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as connection:
+            connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+
+
+def require_scope(connection: sqlite3.Connection, teacher_id: int, scope: Scope):
+    allowed = connection.execute(
+        "SELECT 1 FROM teaching_access WHERE teacher_id = ? AND course_id = ? AND group_id = ?",
+        (teacher_id, scope.course_id, scope.group_id),
+    ).fetchone()
+    if allowed is None:
+        raise Forbidden("Нет доступа к этой паре предмета и группы")
+
+
+def teaching_pairs(db: Database, teacher_id: int, *, include_other_pairs: bool = False):
+    pairs = """SELECT course_id, group_id FROM teaching_access
+               UNION SELECT course_id, group_id FROM lessons
+               UNION SELECT course_id, group_id FROM documents""" if include_other_pairs else (
+        "SELECT course_id, group_id FROM teaching_access WHERE teacher_id = :teacher"
+    )
+    with db.connect() as connection:
+        rows = connection.execute(
+            f"""WITH pairs AS ({pairs})
+                SELECT courses.id AS course_id, courses.name AS course,
+                       study_groups.id AS group_id, study_groups.name AS study_group,
+                       teaching_access.teacher_id IS NOT NULL AS allowed
+                FROM pairs JOIN courses ON courses.id = pairs.course_id
+                JOIN study_groups ON study_groups.id = pairs.group_id
+                LEFT JOIN teaching_access ON teaching_access.course_id = pairs.course_id
+                    AND teaching_access.group_id = pairs.group_id AND teaching_access.teacher_id = :teacher
+                ORDER BY course_id, group_id""",
+            {"teacher": teacher_id},
+        ).fetchall()
+    return [dict(row) for row in rows]

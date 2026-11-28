@@ -1,0 +1,23 @@
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+import type { Course } from "./types";
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+export function courseTone(id: string) {
+  if (id === "mock-db" || id === "demo-db") return "indigo";
+  if (id === "mock-da" || id === "demo-da") return "teal";
+  const tones = ["indigo", "teal", "amber", "rose"];
+  const sum = Array.from(id).reduce((total, char) => total * 31 + char.charCodeAt(0) >>> 0, 0);
+  return tones[sum % tones.length];
+}
+
+export function scopeOf(course: Course) {
+  return { course_id: course.course_id, group_id: course.group_id };
+}
+
+export function teacherName(username: string) {
+  return { "mock-alina": "Алина", "mock-boris": "Борис" }[username] ?? username;
+}
