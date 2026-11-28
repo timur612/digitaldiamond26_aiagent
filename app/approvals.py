@@ -1,10 +1,12 @@
 import json
-import sqlite3
 import time
 from typing import Literal
 from uuid import uuid4
 
-from .db import Conflict, Database, NotFound, require_scope
+from psycopg.types.json import Json
+
+from . import postgres
+from .db import Conflict, Database, NotFound, PostgresConnection, require_scope
 from .model import Scope
 from .tools.draft import publish
 from .tools.review import save_review
@@ -12,11 +14,14 @@ from .tools.review import save_review
 PREVIEW_SECONDS = 24 * 60 * 60
 
 
-def _view(row: sqlite3.Row):
+def _view(row):
     status = row["status"]
     if status == "pending" and row["expires_at"] <= time.time():
         status = "expired"
-    preview = json.loads(row["payload"])
+    payload = row["payload"]
+    preview = json.loads(payload) if isinstance(payload, str) else {
+        key: value for key, value in payload.items() if not key.startswith("_")
+    }
     result = {
         "approval_id": row["id"], "action": row["action"], "status": status,
         "scope": {"course_id": row["course_id"], "group_id": row["group_id"]},
@@ -30,30 +35,53 @@ def _view(row: sqlite3.Row):
     return result
 
 
-def _owned_approval(connection: sqlite3.Connection, teacher_id: int, approval_id: str):
+def _owned_approval(connection, teacher_id: int, approval_id: str, *, write: bool = False):
+    lock = " FOR UPDATE" if write and isinstance(connection, PostgresConnection) else ""
     row = connection.execute(
-        "SELECT * FROM approvals WHERE id = ? AND teacher_id = ?", (approval_id, teacher_id)
+        "SELECT * FROM approvals WHERE id = ? AND teacher_id = ?" + lock, (approval_id, teacher_id)
     ).fetchone()
     if row is None:
         raise NotFound("Предпросмотр не найден")
     scope = Scope(course_id=row["course_id"], group_id=row["group_id"])
-    require_scope(connection, teacher_id, scope)
+    require_scope(connection, teacher_id, scope, lock=write)
     return row, scope
 
 
-def _insert_preview(connection, teacher_id, scope, action, payload):
+def _insert_preview(connection, teacher_id, scope, action, payload, *, submission=None):
+    preview_id = uuid4().hex
+    expires_at = int(time.time()) + PREVIEW_SECONDS
+    if isinstance(connection, PostgresConnection):
+        draft_version = None
+        if action == "draft":
+            draft_version = postgres.create_draft_version(connection, preview_id, teacher_id, scope, payload)
+        else:
+            payload = dict(payload)
+            if payload.get("_rubric_version_id") is None:
+                payload["_rubric_version_id"], _ = postgres.assignment_rubric(connection, payload["assignment_id"])
+            payload["_submission_id"] = postgres.save_submission(
+                connection, payload["assignment_id"], payload["submission_ref"], submission,
+            )
+        return connection.execute(
+            """INSERT INTO approvals (id, teacher_id, course_id, group_id, draft_version_id,
+                                      action, payload, status, expires_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending', %s) RETURNING *""",
+            (preview_id, teacher_id, scope.course_id, scope.group_id, draft_version, action, Json(payload), expires_at),
+        ).fetchone()
     return connection.execute(
         """INSERT INTO approvals (id, teacher_id, course_id, group_id, action, payload, status, expires_at)
            VALUES (?, ?, ?, ?, ?, ?, 'pending', ?) RETURNING *""",
-        (uuid4().hex, teacher_id, scope.course_id, scope.group_id, action,
-         json.dumps(payload, ensure_ascii=False), int(time.time()) + PREVIEW_SECONDS),
+        (preview_id, teacher_id, scope.course_id, scope.group_id, action,
+         json.dumps(payload, ensure_ascii=False), expires_at),
     ).fetchone()
 
 
-def create_preview(db: Database, teacher_id: int, scope: Scope, action: Literal["review", "draft"], payload: dict):
+def create_preview(
+    db: Database, teacher_id: int, scope: Scope, action: Literal["review", "draft"], payload: dict, *,
+    submission: str | None = None,
+):
     with db.connect(write=True) as connection:
-        require_scope(connection, teacher_id, scope)
-        return _view(_insert_preview(connection, teacher_id, scope, action, payload))
+        require_scope(connection, teacher_id, scope, lock=True)
+        return _view(_insert_preview(connection, teacher_id, scope, action, payload, submission=submission))
 
 
 def get_preview(db: Database, teacher_id: int, approval_id: str):
@@ -69,7 +97,7 @@ def require_editable(result: dict):
 
 def revise(db: Database, teacher_id: int, approval_id: str, *, body: str | None, due_at: str | None):
     with db.connect(write=True) as connection:
-        row, scope = _owned_approval(connection, teacher_id, approval_id)
+        row, scope = _owned_approval(connection, teacher_id, approval_id, write=True)
         current = _view(row)
         require_editable(current)
         payload = current["preview"]
@@ -88,7 +116,7 @@ def revise(db: Database, teacher_id: int, approval_id: str, *, body: str | None,
 def decide(db: Database, teacher_id: int, approval_id: str, *, approve: bool):
     new_status = "confirmed" if approve else "cancelled"
     with db.connect(write=True) as connection:
-        row, scope = _owned_approval(connection, teacher_id, approval_id)
+        row, scope = _owned_approval(connection, teacher_id, approval_id, write=True)
         result = _view(row)
         if result["status"] == new_status:
             return result
@@ -99,6 +127,8 @@ def decide(db: Database, teacher_id: int, approval_id: str, *, approve: bool):
                 raise Conflict("Сначала укажите срок сдачи")
             if row["action"] == "draft":
                 publish(connection, approval_id, scope, result["preview"])
+            elif db.dsn:
+                postgres.save_review(connection, approval_id, teacher_id, row["payload"])
             else:
                 save_review(connection, approval_id, result["preview"])
         updated = connection.execute(

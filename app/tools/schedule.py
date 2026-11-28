@@ -19,8 +19,9 @@ def list_lessons(
         if scope:
             require_scope(connection, teacher_id, scope)
             course_id, group_id = scope.course_id, scope.group_id
+        time_comparison = "start_time >= :after_time" if db.dsn else "time(start_time) >= time(:after_time)"
         rows = connection.execute(
-            """SELECT lessons.*, courses.name AS course, study_groups.name AS study_group
+            f"""SELECT lessons.*, courses.name AS course, study_groups.name AS study_group
                 FROM lessons
                 JOIN teaching_access USING (course_id, group_id)
                 JOIN courses ON courses.id = lessons.course_id
@@ -30,13 +31,22 @@ def list_lessons(
                     AND (:course_id IS NULL OR lessons.course_id = :course_id)
                     AND (:group_id IS NULL OR lessons.group_id = :group_id)
                     AND (:after_day IS NULL OR day > :after_day
-                         OR (day = :after_day AND time(start_time) >= time(:after_time)))
+                         OR (day = :after_day AND {time_comparison}))
                 ORDER BY day, start_time, lessons.id LIMIT :limit""",
             {
                 "teacher_id": teacher_id, "start": start.isoformat() if start else None,
                 "end": end.isoformat() if end else None, "course_id": course_id, "group_id": group_id,
                 "after_day": after.date().isoformat() if after else None,
-                "after_time": after.time().isoformat() if after else None, "limit": limit,
+                "after_time": after.time().isoformat() if after else None,
+                "limit": None if db.dsn and limit == -1 else limit,
             },
         ).fetchall()
+    if db.dsn:
+        for row in rows:
+            row["day"] = row["day"].isoformat()
+            for field in ("start_time", "end_time"):
+                value = row[field]
+                row[field] = value.isoformat(
+                    timespec="auto" if value.second or value.microsecond else "minutes"
+                )
     return [dict(row) for row in rows]

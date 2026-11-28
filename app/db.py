@@ -1,7 +1,13 @@
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+
+import psycopg
+from psycopg.rows import dict_row
+
+from data.postgres import database_url, initialize
 
 from .model import Scope
 
@@ -83,12 +89,33 @@ class Conflict(Exception):
     pass
 
 
+class PostgresConnection(psycopg.Connection):
+    def execute(self, query, params=None, **kwargs):
+        # Shared application queries use SQLite's placeholders for the local fixture backend.
+        if isinstance(query, str) and params is not None:
+            if isinstance(params, dict):
+                query = re.sub(r"(?<!:):([a-z_][a-z_0-9]*)", r"%(\1)s", query)
+            else:
+                query = query.replace("?", "%s")
+        return super().execute(query, params, **kwargs)
+
+
 class Database:
     def __init__(self, path: str | Path | None = None):
-        self.path = Path(path or os.getenv("LECTRA_DB_PATH", "lectra.sqlite3"))
+        sqlite_path = path or os.getenv("LECTRA_DB_PATH")
+        self.dsn = database_url() if sqlite_path is None else None
+        self.path = Path(sqlite_path or "lectra.sqlite3") if self.dsn is None else None
 
     @contextmanager
     def connect(self, *, write: bool = False):
+        if self.dsn:
+            with PostgresConnection.connect(
+                self.dsn, cursor_factory=psycopg.ClientCursor, row_factory=dict_row, connect_timeout=5,
+            ) as connection:
+                if not write:
+                    connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                yield connection
+            return
         connection = sqlite3.connect(self.path)
         connection.row_factory = sqlite3.Row
         try:
@@ -103,16 +130,19 @@ class Database:
             connection.close()
 
     def initialize(self):
+        if self.dsn:
+            initialize(self.dsn)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
             connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
 
 
-def require_scope(connection: sqlite3.Connection, teacher_id: int, scope: Scope):
-    allowed = connection.execute(
-        "SELECT 1 FROM teaching_access WHERE teacher_id = ? AND course_id = ? AND group_id = ?",
-        (teacher_id, scope.course_id, scope.group_id),
-    ).fetchone()
+def require_scope(connection, teacher_id: int, scope: Scope, *, lock: bool = False):
+    query = "SELECT 1 FROM teaching_access WHERE teacher_id = ? AND course_id = ? AND group_id = ?"
+    if lock and isinstance(connection, PostgresConnection):
+        query = "SELECT 1 FROM course_access WHERE user_id = %s AND course_id = %s AND group_id = %s FOR KEY SHARE"
+    allowed = connection.execute(query, (teacher_id, scope.course_id, scope.group_id)).fetchone()
     if allowed is None:
         raise Forbidden("Нет доступа к этой паре предмета и группы")
 
@@ -120,7 +150,7 @@ def require_scope(connection: sqlite3.Connection, teacher_id: int, scope: Scope)
 def teaching_pairs(db: Database, teacher_id: int, *, include_other_pairs: bool = False):
     pairs = """SELECT course_id, group_id FROM teaching_access
                UNION SELECT course_id, group_id FROM lessons
-               UNION SELECT course_id, group_id FROM documents""" if include_other_pairs else (
+               UNION SELECT course_id, group_id FROM documents WHERE group_id IS NOT NULL""" if include_other_pairs else (
         "SELECT course_id, group_id FROM teaching_access WHERE teacher_id = :teacher"
     )
     with db.connect() as connection:

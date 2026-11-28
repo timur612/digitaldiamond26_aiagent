@@ -5,6 +5,7 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints, TypeAdapter, ValidationError
 
+from .. import postgres
 from ..db import Conflict, Database, NotFound, require_scope
 from ..agent.gateway import LLM, ModelOutputError
 from ..model import Input, Review, Rubric
@@ -30,17 +31,32 @@ SCORES_EXAMPLE = Scores(criteria=[
 
 
 def prepare_review(db: Database, teacher_id: int, request: Review, model: Callable[[], LLM]):
+    rubric_version = None
     with db.connect() as connection:
         require_scope(connection, teacher_id, request.scope)
-        assignment = connection.execute(
-            """SELECT title, body, rubric FROM documents
-               WHERE id = ? AND course_id = ? AND group_id = ? AND kind = 'assignment'""",
-            (request.assignment_id, request.scope.course_id, request.scope.group_id),
-        ).fetchone()
+        params = (request.assignment_id, request.scope.course_id, request.scope.group_id)
+        if db.dsn:
+            assignment = connection.execute(
+                """SELECT d.title, v.body FROM documents d
+                   JOIN current_document_versions v ON v.document_id = d.id
+                   JOIN assignments a ON a.id = d.id
+                   WHERE d.id = %s AND d.course_id = %s AND d.group_id = %s AND d.archived_at IS NULL""",
+                params,
+            ).fetchone()
+            rubric_version, rubric = postgres.assignment_rubric(connection, request.assignment_id) if assignment else (None, None)
+        else:
+            assignment = connection.execute(
+                """SELECT title, body, rubric FROM documents
+                   WHERE id = ? AND course_id = ? AND group_id = ? AND kind = 'assignment'""",
+                params,
+            ).fetchone()
     if assignment is None:
         raise NotFound("Задание не найдено")
     try:
-        rubric = RubricJSON.validate_json(assignment["rubric"]) if assignment["rubric"] else None
+        if db.dsn:
+            rubric = RubricJSON.validate_python(rubric) if rubric else None
+        else:
+            rubric = RubricJSON.validate_json(assignment["rubric"]) if assignment["rubric"] else None
     except ValidationError as exc:
         raise Conflict("Некорректная шкала оценивания задания") from exc
     if not rubric:
@@ -92,6 +108,7 @@ def prepare_review(db: Database, teacher_id: int, request: Review, model: Callab
                 },
                 "points": sum(score.points for score in scores.values()),
                 "max_points": sum(rubric.values()),
+                **({"_rubric_version_id": rubric_version} if rubric_version else {}),
             }
     raise ModelOutputError("Модель не вернула оценку в формате шкалы")
 

@@ -39,11 +39,17 @@ def create_action_graph(db: Database, model: Callable[[], LLM] = LLM):
         request = Review.model_validate(state["request"])
         teacher_id = state["teacher_id"]
         payload = prepare_review(db, teacher_id, request, model)
-        return {"result": create_preview(db, teacher_id, request.scope, request.action, payload)}
+        return {"result": create_preview(db, teacher_id, request.scope, request.action, payload,
+                                         submission=request.submission)}
 
     def run_draft(state: AgentState):
         request = Draft.model_validate(state["request"])
-        payload = prepare_draft(request, model)
+        evidence = None
+        if db.dsn and request.kind != "announcement":
+            query = f"{request.title} {request.instructions}"[:200]
+            search_request = Retrieval(action="retrieval", scope=request.scope, query=query, limit=5)
+            evidence = retrieval(db, state["teacher_id"], search_request)
+        payload = prepare_draft(request, model, evidence=evidence)
         return {"result": create_preview(db, state["teacher_id"], request.scope, request.action, payload)}
 
     graph = StateGraph(AgentState)

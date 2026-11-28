@@ -6,6 +6,7 @@ from typing import Annotated
 from pydantic import StringConstraints
 
 from ..agent.gateway import LLM, ModelError
+from ..db import PostgresConnection
 from ..model import Draft, Input, Scope
 from .retrieval import index_document
 
@@ -77,6 +78,8 @@ def prepare_draft(request: Draft, model: Callable[[], LLM], *, evidence: dict | 
     }
     if request.kind == "announcement":
         result["event_date"] = request.event_date.isoformat() if request.event_date else None
+    if evidence and (ids := [source["chunk_id"] for source in evidence.get("sources", []) if "chunk_id" in source]):
+        result["evidence_chunk_ids"] = ids
     return result
 
 
@@ -91,16 +94,23 @@ def revise_text(body: str, instructions: str, model: Callable[[], LLM]) -> str:
     return revised
 
 
-def publish(connection: sqlite3.Connection, approval_id: str, scope: Scope, payload: dict):
-    if payload["kind"] == "announcement":
+def publish(connection: sqlite3.Connection | PostgresConnection, approval_id: str, scope: Scope, payload: dict):
+    is_announcement = payload["kind"] == "announcement"
+    document_version = None
+    if not is_announcement:
+        document_version = index_document(
+            connection, document_id=approval_id, course_id=scope.course_id, group_id=scope.group_id,
+            kind=payload["kind"], title=payload["title"], body=payload["body"], due_at=payload["due_at"],
+            rubric=json.dumps(payload["rubric"], ensure_ascii=False) if payload["rubric"] else None,
+        )
+    if isinstance(connection, PostgresConnection):
+        connection.execute(
+            "INSERT INTO publications (id, approval_id, document_version_id) VALUES (%s, %s, %s)",
+            (approval_id, approval_id, document_version),
+        )
+    if is_announcement:
         connection.execute(
             """INSERT INTO announcements (id, course_id, group_id, title, body, event_date)
                VALUES (?, ?, ?, ?, ?, ?)""",
             (approval_id, scope.course_id, scope.group_id, payload["title"], payload["body"], payload.get("event_date")),
         )
-        return
-    index_document(
-        connection, document_id=approval_id, course_id=scope.course_id, group_id=scope.group_id,
-        kind=payload["kind"], title=payload["title"], body=payload["body"], due_at=payload["due_at"],
-        rubric=json.dumps(payload["rubric"], ensure_ascii=False) if payload["rubric"] else None,
-    )

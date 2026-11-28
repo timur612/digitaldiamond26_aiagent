@@ -12,7 +12,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
+from psycopg import Error as PostgresError
 
 from .. import approvals, auth
 from ..agent.actions import create_action_graph
@@ -27,7 +29,9 @@ from ..tools.draft import revise_text
 
 bearer = HTTPBearer(auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
-ERROR_STATUS = {Forbidden: 403, NotFound: 404, Conflict: 409, ModelError: 502, sqlite3.Error: 503}
+DATABASE_ERRORS = (sqlite3.Error, PostgresError)
+ERROR_STATUS = {Forbidden: 403, NotFound: 404, Conflict: 409, ModelError: 502,
+                **dict.fromkeys(DATABASE_ERRORS, 503)}
 
 
 def unauthorized(message: str):
@@ -47,7 +51,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db.initialize()
-        with SqliteSaver.from_conn_string(str(db.path)) as checkpointer:
+        storage = PostgresSaver.from_conn_string(db.dsn) if db.dsn else SqliteSaver.from_conn_string(str(db.path))
+        with storage as checkpointer:
             app.state.conversation_graph = create_conversation_graph(db, model, graph, checkpointer)
             yield
 
@@ -55,7 +60,7 @@ def create_app(
 
     async def application_error(_: Request, exc: Exception):
         error_type = next(error for error in ERROR_STATUS if isinstance(exc, error))
-        detail = "База данных недоступна" if error_type is sqlite3.Error else str(exc)
+        detail = "База данных недоступна" if error_type in DATABASE_ERRORS else str(exc)
         return JSONResponse({"detail": detail}, status_code=ERROR_STATUS[error_type])
 
     for error in ERROR_STATUS:

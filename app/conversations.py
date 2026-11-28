@@ -24,8 +24,9 @@ def create_conversation(db: Database, teacher_id: int, approval_id: str | None):
 def conversation_turn(db: Database, teacher_id: int, thread_id: str):
     token = uuid4().hex
     with db.connect(write=True) as connection:
+        lock = " FOR UPDATE" if db.dsn else ""
         row = connection.execute(
-            "SELECT initial_draft_id, lease_until FROM conversations WHERE id = ? AND teacher_id = ?",
+            "SELECT initial_draft_id, lease_until FROM conversations WHERE id = ? AND teacher_id = ?" + lock,
             (thread_id, teacher_id),
         ).fetchone()
         if row is None:

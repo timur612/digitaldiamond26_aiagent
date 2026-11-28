@@ -121,7 +121,10 @@ def create_conversation_tools(db: Database):
             source = source_by_id(db, runtime.context.teacher_id, source_id)
         except NotFound:
             return {"status": "not_found", "error": "Источник не найден"}
-        return {"status": "ok", "source": source, "scope": scope_of(source)}
+        result = {"status": "ok", "source": source}
+        if source["group_id"] is not None:
+            result["scope"] = scope_of(source)
+        return result
 
     @tool
     def prepare_draft(

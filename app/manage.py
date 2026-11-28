@@ -6,7 +6,9 @@ from getpass import getpass
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
+from psycopg.errors import UniqueViolation
 
+from . import postgres
 from .auth import hash_password
 from .db import Database
 from .model import Login
@@ -26,7 +28,7 @@ def create_teacher(db: Database, username: str):
             connection.execute(
                 "INSERT INTO teachers (username, password_hash) VALUES (?, ?)", (teacher.username, password_hash)
             )
-    except sqlite3.IntegrityError:
+    except (sqlite3.IntegrityError, UniqueViolation):
         raise SystemExit("Преподаватель с таким логином уже существует") from None
 
 
@@ -35,11 +37,14 @@ def load_demo(db: Database, username: str):
         teacher = connection.execute("SELECT id FROM teachers WHERE username = ?", (username,)).fetchone()
         if teacher is None:
             raise SystemExit("Сначала создайте преподавателя")
-        connection.execute("INSERT OR IGNORE INTO courses VALUES ('demo-db', 'Базы данных')")
-        connection.execute("INSERT OR IGNORE INTO study_groups VALUES ('demo-is21', 'ИС-21')")
-        connection.execute(
-            "INSERT OR IGNORE INTO teaching_access VALUES (?, 'demo-db', 'demo-is21')", (teacher["id"],)
-        )
+        connection.execute("INSERT INTO courses VALUES ('demo-db', 'Базы данных') ON CONFLICT DO NOTHING")
+        if db.dsn:
+            postgres.grant_course(connection, teacher["id"], "demo-db", "demo-is21", "ИС-21")
+        else:
+            connection.execute("INSERT OR IGNORE INTO study_groups VALUES ('demo-is21', 'ИС-21')")
+            connection.execute(
+                "INSERT OR IGNORE INTO teaching_access VALUES (?, 'demo-db', 'demo-is21')", (teacher["id"],)
+            )
         today = datetime.now(ZoneInfo("Asia/Yakutsk")).date().isoformat()
         connection.execute(
             """INSERT INTO lessons
@@ -57,17 +62,37 @@ def load_demo(db: Database, username: str):
     print(f"Добавлены демонстрационные данные на {today} (Якутск).")
 
 
+def grant_course(db: Database, username: str, course_id: str, group_id: str, group_name: str | None):
+    if not db.dsn:
+        raise SystemExit("Укажите LECTRA_DATABASE_URL для подключения к PostgreSQL")
+    with db.connect(write=True) as connection:
+        teacher = connection.execute("SELECT id FROM teachers WHERE username = %s", (username,)).fetchone()
+        if teacher is None:
+            raise SystemExit("Сначала создайте преподавателя")
+        if connection.execute("SELECT 1 FROM courses WHERE id = %s", (course_id,)).fetchone() is None:
+            raise SystemExit("Сначала загрузите материалы или создайте курс")
+        postgres.grant_course(connection, teacher["id"], course_id, group_id, group_name or group_id)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Локальное управление Lectra AI")
     commands = parser.add_subparsers(dest="action", required=True)
     for command in ("create-teacher", "load-demo"):
         commands.add_parser(command).add_argument("username")
+    grant = commands.add_parser("grant-course")
+    grant.add_argument("username")
+    grant.add_argument("course_id")
+    grant.add_argument("group_id")
+    grant.add_argument("--group-name")
     args = parser.parse_args()
     load_dotenv()
     db = Database()
     db.initialize()
-    commands = {"create-teacher": create_teacher, "load-demo": load_demo}
-    commands[args.action](db, args.username)
+    if args.action == "grant-course":
+        grant_course(db, args.username, args.course_id, args.group_id, args.group_name)
+    else:
+        commands = {"create-teacher": create_teacher, "load-demo": load_demo}
+        commands[args.action](db, args.username)
 
 
 if __name__ == "__main__":
