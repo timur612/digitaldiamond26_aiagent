@@ -5,8 +5,8 @@ from typing import Literal
 
 from pydantic import TypeAdapter
 
-from .llm import LLM, ModelError
-from .model import Input, Title
+from ..model import Input, Title
+from .gateway import LLM, ModelError
 
 Action = Literal["schedule", "retrieval", "review", "draft", "clarify"]
 

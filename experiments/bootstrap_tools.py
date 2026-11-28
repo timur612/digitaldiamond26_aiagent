@@ -4,8 +4,8 @@ import random
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from app.intent import BASELINE, DESCRIPTIONS, Example, Examples, choose_action
-from app.llm import LLM, ModelError
+from app.agent.gateway import LLM, ModelError
+from app.agent.intent import BASELINE, DESCRIPTIONS, Example, Examples, choose_action
 
 TRAIN = (
     ("Какая аудитория у второй пары завтра?", "schedule"),

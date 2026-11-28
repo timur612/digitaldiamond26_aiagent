@@ -22,7 +22,7 @@ def scope_of(pair):
 def scope_matches(text, pairs, *, short_reply=False):
     normalized = normalize(text).rstrip("?.! ")
     if short_reply:
-        normalized = re.sub(r"^(?:а\s+)?(?:(?:у|по|для)\s+)?", "", normalized)
+        normalized = re.sub(r"^(?:а\s+|имею в виду\s+)?(?:(?:у|по|для)\s+)?", "", normalized)
     by_course = []
     by_group = []
     for pair in pairs:
@@ -46,17 +46,6 @@ def scope_matches(text, pairs, *, short_reply=False):
     else:
         matches = by_group or by_course
     return [pair for pair in matches if pair["allowed"]] or matches
-
-
-def search_terms(text):
-    lower = text.casefold()
-    if "оконн" in lower:
-        return "оконные функции"
-    if re.search(r"практик\w*\s+4\b", lower):
-        return "Практика 4"
-    if "join" in lower:
-        return "SQL JOIN CSV" if "csv" in lower else "SQL JOIN"
-    return text[:200]
 
 
 def deadline_from(text, clock):

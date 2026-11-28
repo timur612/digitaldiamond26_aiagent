@@ -5,7 +5,7 @@ import sqlite3
 import struct
 from collections import Counter
 
-from ..db import Database, require_scope
+from ..db import Database, NotFound, require_scope
 from ..model import Retrieval
 
 VECTOR = struct.Struct("<512f")
@@ -38,7 +38,7 @@ def index_document(
     )
 
 
-def retrieval(db: Database, teacher_id: int, request: Retrieval):
+def retrieval(db: Database, teacher_id: int, request: Retrieval, *, include_rubric: bool = False):
     query = VECTOR.unpack(embed(request.query))
 
     def score(blob: bytes) -> float:
@@ -49,11 +49,28 @@ def retrieval(db: Database, teacher_id: int, request: Retrieval):
         connection.create_function("similarity", 1, score, deterministic=True)
         rows = connection.execute(
             """WITH scoped AS MATERIALIZED (
-                   SELECT id, kind, title, body, due_at, similarity(embedding) AS score
+                   SELECT id, kind, title, body, due_at, similarity(embedding) AS score, rubric
                    FROM documents
                    WHERE course_id = ? AND group_id = ? AND (? IS NULL OR kind = ?)
                )
                SELECT * FROM scoped WHERE score >= ? ORDER BY score DESC, id LIMIT ?""",
             (request.scope.course_id, request.scope.group_id, request.kind, request.kind, MIN_SCORE, request.limit),
         ).fetchall()
-    return {"sources": [dict(row) for row in rows]}
+    sources = [dict(row) for row in rows]
+    if not include_rubric:
+        for source in sources:
+            del source["rubric"]
+    return {"sources": sources}
+
+
+def source_by_id(db: Database, teacher_id: int, source_id: str):
+    with db.connect() as connection:
+        row = connection.execute(
+            """SELECT id, documents.course_id, documents.group_id, kind, title, body, rubric, due_at
+               FROM documents JOIN teaching_access USING (course_id, group_id)
+               WHERE teaching_access.teacher_id = ? AND id = ?""",
+            (teacher_id, source_id),
+        ).fetchone()
+    if row is None:
+        raise NotFound("Источник не найден")
+    return dict(row)

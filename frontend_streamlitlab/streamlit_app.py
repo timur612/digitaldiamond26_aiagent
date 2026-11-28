@@ -181,6 +181,8 @@ def show_turn(item):
     else:
         st.caption(f"{STEP_KIND[item['kind']]} · {item['input']}")
     with st.chat_message("assistant"):
+        if item.get("answer"):
+            st.write(item["answer"])
         if item.get("question"):
             st.write(item["question"])
         elif item.get("note"):

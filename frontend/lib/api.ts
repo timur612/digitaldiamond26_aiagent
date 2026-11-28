@@ -35,6 +35,7 @@ export type AgentPayload = { lessons: Lesson[] } | { sources: Source[] } | Appro
 
 export interface ConversationResponse {
   action?: string;
+  answer?: string;
   question?: string;
   note?: string;
   result?: AgentPayload;

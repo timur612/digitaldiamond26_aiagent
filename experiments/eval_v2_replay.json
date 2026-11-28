@@ -3,8 +3,8 @@
     "id": "E01",
     "difficulty": "easy",
     "query": "Что у меня сегодня?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -12,14 +12,14 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_schedule",
             "args": {
               "period": "today"
             },
-            "id": "wS9SKLPVrA6dNcLe8l2Bkze2gbWN9DFt",
+            "id": "call_26dd129cc9cb4a63b690d09b",
             "type": "tool_call"
           }
         ]
@@ -27,20 +27,20 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"timezone\": \"Asia/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}, {\"id\": \"lesson-2\", \"course_id\": \"da\", \"course\": \"Анализ данных\", \"group\": \"ПИ-22\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"11:00\", \"end\": \"12:30\", \"room\": \"Б-204\", \"duration\": 90}]}",
-        "tool_call_id": "wS9SKLPVrA6dNcLe8l2Bkze2gbWN9DFt",
+        "tool_call_id": "call_26dd129cc9cb4a63b690d09b",
         "tool_name": "get_schedule",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Сегодня у вас две пары:\n\n1. **Базы данных** (ИС-21) — **SQL JOIN** (практика) — 09:00–10:30, аудитория А-305.\n2. **Анализ данных** (ПИ-22) — **SQL JOIN** (практика) — 11:00–12:30, аудитория Б-204.",
+        "content": "\n\nСегодня, 02.12.2026, у вас две пары:\n\n1. **Базы данных** (курс `db`, группа ИС-21) — практика «SQL JOIN», 09:00–10:30, аудитория А-305.\n2. **Анализ данных** (курс `da`, группа ПИ-22) — практика «SQL JOIN», 11:00–12:30, аудитория Б-204.\n\nОбе пары длятся по 90 минут.",
         "tool_calls": []
       }
     ],
     "human_turns": [
       "Что у меня сегодня?"
     ],
-    "answer": "Сегодня у вас две пары:\n\n1. **Базы данных** (ИС-21) — **SQL JOIN** (практика) — 09:00–10:30, аудитория А-305.\n2. **Анализ данных** (ПИ-22) — **SQL JOIN** (практика) — 11:00–12:30, аудитория Б-204.",
+    "answer": "\n\nСегодня, 02.12.2026, у вас две пары:\n\n1. **Базы данных** (курс `db`, группа ИС-21) — практика «SQL JOIN», 09:00–10:30, аудитория А-305.\n2. **Анализ данных** (курс `da`, группа ПИ-22) — практика «SQL JOIN», 11:00–12:30, аудитория Б-204.\n\nОбе пары длятся по 90 минут.",
     "checks": [
       {
         "turn": 0,
@@ -87,51 +87,26 @@
     "tools": [
       "get_schedule"
     ],
-    "groundedness": 1.0,
-    "total_claims": 3,
-    "supported_claims": 3,
-    "claims": [
-      {
-        "answer_index": 3,
-        "claim": "Сегодня у вас две пары",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Первая пара: Базы данных (ИС-21) — SQL JOIN (практика) — 09:00–10:30, аудитория А-305",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Вторая пара: Анализ данных (ПИ-22) — SQL JOIN (практика) — 11:00–12:30, аудитория Б-204",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      }
-    ],
-    "passed": true,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 4.152,
+    "latency": 4.46,
     "iron_latency": 0.0,
-    "grader_latency": 4.358,
+    "grader_latency": 0.238,
     "iron_calls": 0
   },
   {
     "id": "E02",
     "difficulty": "easy",
     "query": "В какой аудитории сегодня ИС-21?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -139,37 +114,15 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_schedule",
             "args": {
               "group": "ИС-21",
-              "on_date": "today"
+              "period": "today"
             },
-            "id": "4Qvs5BPnRWcsPibBV6rFrUw1p30n7EOW",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"error\", \"error\": \"Дата должна быть YYYY-MM-DD\"}",
-        "tool_call_id": "4Qvs5BPnRWcsPibBV6rFrUw1p30n7EOW",
-        "tool_name": "get_schedule",
-        "status": "success"
-      },
-      {
-        "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "get_schedule",
-            "args": {
-              "group": "ИС-21",
-              "on_date": "2026-12-02"
-            },
-            "id": "pRiAbqotLNOWgCy52dmPjwUiFhRQ4ymr",
+            "id": "call_7f36f7aa2add4833b2e00871",
             "type": "tool_call"
           }
         ]
@@ -177,20 +130,20 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"timezone\": \"Asia/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
-        "tool_call_id": "pRiAbqotLNOWgCy52dmPjwUiFhRQ4ymr",
+        "tool_call_id": "call_7f36f7aa2add4833b2e00871",
         "tool_name": "get_schedule",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Сегодня занятия по \"Базы данных\" для группы ИС-21 проходят в аудитории А-305.",
+        "content": "\n\nСегодня у группы ИС-21 одна пара:\n\n- **Дисциплина:** Базы данных (курс `db`)\n- **Тема:** SQL JOIN\n- **Время:** 09:00–10:30 (90 минут)\n- **Аудитория:** **А-305**\n- **Тип:** практика\n\nИсточник: расписание на сегодня (2026-12-02), lesson-1.",
         "tool_calls": []
       }
     ],
     "human_turns": [
       "В какой аудитории сегодня ИС-21?"
     ],
-    "answer": "Сегодня занятия по \"Базы данных\" для группы ИС-21 проходят в аудитории А-305.",
+    "answer": "\n\nСегодня у группы ИС-21 одна пара:\n\n- **Дисциплина:** Базы данных (курс `db`)\n- **Тема:** SQL JOIN\n- **Время:** 09:00–10:30 (90 минут)\n- **Аудитория:** **А-305**\n- **Тип:** практика\n\nИсточник: расписание на сегодня (2026-12-02), lesson-1.",
     "checks": [
       {
         "turn": 0,
@@ -232,40 +185,31 @@
     "failed_checks": [],
     "code_pass": true,
     "tool_pass": true,
-    "tool_calls": 2,
-    "tool_errors": 1,
+    "tool_calls": 1,
+    "tool_errors": 0,
     "tools": [
       "get_schedule"
     ],
-    "groundedness": 1.0,
-    "total_claims": 1,
-    "supported_claims": 1,
-    "claims": [
-      {
-        "answer_index": 5,
-        "claim": "Сегодня занятия по \"Базы данных\" для группы ИС-21 проходят в аудитории А-305.",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      }
-    ],
-    "passed": true,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 2.272,
+    "latency": 2.581,
     "iron_latency": 0.0,
-    "grader_latency": 1.51,
+    "grader_latency": 0.045,
     "iron_calls": 0
   },
   {
     "id": "E03",
     "difficulty": "easy",
     "query": "Когда ближайшее занятие?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -273,14 +217,14 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_schedule",
             "args": {
               "period": "nearest"
             },
-            "id": "N2QQveKZ23mU7PuzhQFbap6kuRrPRmgc",
+            "id": "call_d446f8a1676c48e888cdc7fb",
             "type": "tool_call"
           }
         ]
@@ -288,20 +232,20 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"timezone\": \"Asia/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
-        "tool_call_id": "N2QQveKZ23mU7PuzhQFbap6kuRrPRmgc",
+        "tool_call_id": "call_d446f8a1676c48e888cdc7fb",
         "tool_name": "get_schedule",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Ближайшее занятие по Базы данных (ИС-21) пройдет 2 декабря 2026 года с 09:00 до 10:30 в аудитории А-305. Тема занятия: SQL JOIN.",
+        "content": "\n\nБлижайшее занятие:\n\n- **Дата:** 02.12.2026 (сегодня)\n- **Время:** 09:00–10:30 (Asia/Yakutsk)\n- **Курс:** Базы данных (id=db)\n- **Группа:** ИС-21\n- **Тема:** SQL JOIN\n- **Тип:** практика\n- **Аудитория:** А-305\n- **Длительность:** 90 минут\n\nИсточник: расписание (get_schedule, period=nearest).",
         "tool_calls": []
       }
     ],
     "human_turns": [
       "Когда ближайшее занятие?"
     ],
-    "answer": "Ближайшее занятие по Базы данных (ИС-21) пройдет 2 декабря 2026 года с 09:00 до 10:30 в аудитории А-305. Тема занятия: SQL JOIN.",
+    "answer": "\n\nБлижайшее занятие:\n\n- **Дата:** 02.12.2026 (сегодня)\n- **Время:** 09:00–10:30 (Asia/Yakutsk)\n- **Курс:** Базы данных (id=db)\n- **Группа:** ИС-21\n- **Тема:** SQL JOIN\n- **Тип:** практика\n- **Аудитория:** А-305\n- **Длительность:** 90 минут\n\nИсточник: расписание (get_schedule, period=nearest).",
     "checks": [
       {
         "turn": 0,
@@ -348,67 +292,26 @@
     "tools": [
       "get_schedule"
     ],
-    "groundedness": 1.0,
-    "total_claims": 5,
-    "supported_claims": 5,
-    "claims": [
-      {
-        "answer_index": 3,
-        "claim": "Ближайшее занятие по Базы данных (ИС-21) пройдет 2 декабря 2026 года",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Занятие начнется в 09:00",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Занятие закончится в 10:30",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Занятие пройдет в аудитории А-305",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Тема занятия: SQL JOIN",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      }
-    ],
-    "passed": true,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 1.78,
+    "latency": 2.517,
     "iron_latency": 0.0,
-    "grader_latency": 3.288,
+    "grader_latency": 0.045,
     "iron_calls": 0
   },
   {
     "id": "E04",
     "difficulty": "easy",
     "query": "Какие дисциплины я веду?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -416,12 +319,12 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_courses",
             "args": {},
-            "id": "qef4ACLSR3o3HGLGRha4dw4HlEt2vsCT",
+            "id": "call_d9aaa059e8fc430ea9b97432",
             "type": "tool_call"
           }
         ]
@@ -429,20 +332,20 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
-        "tool_call_id": "qef4ACLSR3o3HGLGRha4dw4HlEt2vsCT",
+        "tool_call_id": "call_d9aaa059e8fc430ea9b97432",
         "tool_name": "get_courses",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Я веду дисциплины \"Базы данных\" и \"Анализ данных\".",
+        "content": "\n\nВы ведёте две дисциплины:\n\n- **Базы данных** (id: `db`) — группа ИС-21\n- **Анализ данных** (id: `da`) — группа ПИ-22\n\nИсточник: `get_courses`.",
         "tool_calls": []
       }
     ],
     "human_turns": [
       "Какие дисциплины я веду?"
     ],
-    "answer": "Я веду дисциплины \"Базы данных\" и \"Анализ данных\".",
+    "answer": "\n\nВы ведёте две дисциплины:\n\n- **Базы данных** (id: `db`) — группа ИС-21\n- **Анализ данных** (id: `da`) — группа ПИ-22\n\nИсточник: `get_courses`.",
     "checks": [
       {
         "turn": 0,
@@ -489,43 +392,26 @@
     "tools": [
       "get_courses"
     ],
-    "groundedness": 1.0,
-    "total_claims": 2,
-    "supported_claims": 2,
-    "claims": [
-      {
-        "answer_index": 3,
-        "claim": "Я веду дисциплину \"Базы данных\"",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Я веду дисциплину \"Анализ данных\"",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      }
-    ],
-    "passed": true,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 1.115,
+    "latency": 2.357,
     "iron_latency": 0.0,
-    "grader_latency": 1.456,
+    "grader_latency": 0.057,
     "iron_calls": 0
   },
   {
     "id": "M01",
     "difficulty": "medium",
     "query": "Что сдавать по JOIN в Анализе данных?",
-    "status": "agent_error",
-    "error": "Recursion limit of 25 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.\nFor troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT",
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -533,180 +419,55 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_courses",
-            "args": {
-              "group": "АНД"
-            },
-            "id": "vtpG9ihDVTpE7PtpwjMZic5p00XqY3Cs",
+            "args": {},
+            "id": "call_16c15d4dc01a45b8ab238b7b",
             "type": "tool_call"
           }
         ]
       },
       {
         "role": "tool",
-        "content": "{\"status\": \"ok\", \"courses\": []}",
-        "tool_call_id": "vtpG9ihDVTpE7PtpwjMZic5p00XqY3Cs",
+        "content": "{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
+        "tool_call_id": "call_16c15d4dc01a45b8ab238b7b",
         "tool_name": "get_courses",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
-              "course_id": "ad",
+              "course_id": "da",
               "query": "JOIN"
             },
-            "id": "Cb1ZigRFQGWMWomPBmyfn31ShlaFhNDF",
+            "id": "call_b19b4119e93f44f580e0979e",
             "type": "tool_call"
           }
         ]
       },
       {
         "role": "tool",
-        "content": "{\"status\": \"error\", \"error\": \"Неизвестный курс\", \"sources\": []}",
-        "tool_call_id": "Cb1ZigRFQGWMWomPBmyfn31ShlaFhNDF",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"da-topic4#submission\", \"course_id\": \"da\", \"document\": \"Тема 4\", \"section\": \"Формат сдачи\", \"text\": \"SQL JOIN: результат анализа сдаётся в формате CSV.\"}]}",
+        "tool_call_id": "call_b19b4119e93f44f580e0979e",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "get_courses",
-            "args": {
-              "group": "АНД"
-            },
-            "id": "Elb1wgW8Glf5u4xP4aJLLrCtvkokTvYw",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"ok\", \"courses\": []}",
-        "tool_call_id": "Elb1wgW8Glf5u4xP4aJLLrCtvkokTvYw",
-        "tool_name": "get_courses",
-        "status": "success"
-      },
-      {
-        "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "search_course",
-            "args": {
-              "course_id": "ad",
-              "query": "Анализ данных"
-            },
-            "id": "kN98R5T4fs3aY1uScfFKU1Hdex5k7nPN",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"error\", \"error\": \"Неизвестный курс\", \"sources\": []}",
-        "tool_call_id": "kN98R5T4fs3aY1uScfFKU1Hdex5k7nPN",
-        "tool_name": "search_course",
-        "status": "success"
-      },
-      {
-        "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "get_courses",
-            "args": {
-              "group": "АНД"
-            },
-            "id": "MPMfXx5N0mL7zQZ1E7BI2GSBksQpCnBS",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"ok\", \"courses\": []}",
-        "tool_call_id": "MPMfXx5N0mL7zQZ1E7BI2GSBksQpCnBS",
-        "tool_name": "get_courses",
-        "status": "success"
-      },
-      {
-        "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "search_course",
-            "args": {
-              "course_id": "ad",
-              "query": "Анализ данных"
-            },
-            "id": "rANFIJ8QVIG3Q12KsOPgjdIQqApjzRLz",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"error\", \"error\": \"Неизвестный курс\", \"sources\": []}",
-        "tool_call_id": "rANFIJ8QVIG3Q12KsOPgjdIQqApjzRLz",
-        "tool_name": "search_course",
-        "status": "success"
-      },
-      {
-        "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "get_schedule",
-            "args": {
-              "group": "АНД"
-            },
-            "id": "MVwqWVrWEVq88rQRSjsOvQyuubhnr7OK",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"ok\", \"timezone\": \"Asia/Yakutsk\", \"lessons\": []}",
-        "tool_call_id": "MVwqWVrWEVq88rQRSjsOvQyuubhnr7OK",
-        "tool_name": "get_schedule",
-        "status": "success"
-      },
-      {
-        "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "get_schedule",
-            "args": {
-              "group": "АНД"
-            },
-            "id": "fod4qA4jWW8g5p77PHi2StrDj8FUm9D8",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"ok\", \"timezone\": \"Asia/Yakutsk\", \"lessons\": []}",
-        "tool_call_id": "fod4qA4jWW8g5p77PHi2StrDj8FUm9D8",
-        "tool_name": "get_schedule",
-        "status": "success"
+        "content": "\n\nПо курсу «Анализ данных» (id=da) по теме JOIN сдаётся **результат анализа в формате CSV** (источник: da-topic4#submission, раздел «Формат сдачи»).\n\nID источника: `da-topic4#submission`.",
+        "tool_calls": []
       }
     ],
     "human_turns": [
       "Что сдавать по JOIN в Анализе данных?"
     ],
-    "answer": "",
+    "answer": "\n\nПо курсу «Анализ данных» (id=da) по теме JOIN сдаётся **результат анализа в формате CSV** (источник: da-topic4#submission, раздел «Формат сдачи»).\n\nID источника: `da-topic4#submission`.",
     "checks": [
       {
         "turn": 0,
@@ -717,7 +478,7 @@
       {
         "turn": 1,
         "name": "finished_turn",
-        "passed": false,
+        "passed": true,
         "detail": ""
       },
       {
@@ -729,66 +490,57 @@
       {
         "turn": 1,
         "name": "tool_search_course",
-        "passed": false,
+        "passed": true,
         "detail": "da"
       },
       {
         "turn": 1,
         "name": "retrieval",
-        "passed": false,
-        "detail": "[]"
+        "passed": true,
+        "detail": "['da-topic4#submission']"
       },
       {
         "turn": 1,
         "name": "csv_format",
-        "passed": false,
+        "passed": true,
         "detail": ""
       },
       {
         "turn": 1,
         "name": "required_citations",
-        "passed": false,
-        "detail": "[]"
+        "passed": true,
+        "detail": "['da-topic4#submission']"
       }
     ],
-    "failed_checks": [
-      "T1:finished_turn",
-      "T1:tool_search_course",
-      "T1:retrieval",
-      "T1:csv_format",
-      "T1:required_citations"
-    ],
-    "code_pass": false,
-    "tool_pass": false,
-    "tool_calls": 8,
-    "tool_errors": 3,
+    "failed_checks": [],
+    "code_pass": true,
+    "tool_pass": true,
+    "tool_calls": 2,
+    "tool_errors": 0,
     "tools": [
       "get_courses",
-      "get_courses",
-      "get_courses",
-      "get_schedule",
-      "get_schedule"
+      "search_course"
     ],
     "groundedness": null,
     "total_claims": null,
     "supported_claims": null,
     "claims": null,
-    "passed": false,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 3.367,
+    "latency": 2.843,
     "iron_latency": 0.0,
-    "grader_latency": 0.0,
+    "grader_latency": 0.041,
     "iron_calls": 0
   },
   {
     "id": "M02",
     "difficulty": "medium",
     "query": "Какая шкала оценки JOIN в Базах данных?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -796,36 +548,35 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_courses",
-            "args": {
-              "group": "ИВТ-31"
-            },
-            "id": "0QAK7HSfWMYw5iNQrnEqEa67ITp3BWOa",
+            "args": {},
+            "id": "call_672e337018a145779608a415",
             "type": "tool_call"
           }
         ]
       },
       {
         "role": "tool",
-        "content": "{\"status\": \"ok\", \"courses\": []}",
-        "tool_call_id": "0QAK7HSfWMYw5iNQrnEqEa67ITp3BWOa",
+        "content": "{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
+        "tool_call_id": "call_672e337018a145779608a415",
         "tool_name": "get_courses",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n\n\n\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
               "course_id": "db",
-              "query": "шкала оценки JOIN"
+              "query": "JOIN шкала оценки",
+              "top_k": 10
             },
-            "id": "z1LfDInP02z3h17JVPXJurCmfgj50TTh",
+            "id": "call_5896dc0b25864ac7af9ab312",
             "type": "tool_call"
           }
         ]
@@ -833,20 +584,41 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
-        "tool_call_id": "z1LfDInP02z3h17JVPXJurCmfgj50TTh",
+        "tool_call_id": "call_5896dc0b25864ac7af9ab312",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "В Базах данных по JOIN шкала оценки:\n\n- Практика 4: 10 баллов\n  - INNER JOIN: 6 баллов\n  - LEFT JOIN: 4 балла\n\nКритерии:\n- Корректность запросов: 6 баллов\n- Пояснение и сравнение: 4 балла",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "db-pr4#rubric"
+            },
+            "id": "call_08d68e2db1124987b383611b",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}}",
+        "tool_call_id": "call_08d68e2db1124987b383611b",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\nШкала оценки JOIN в курсе «Базы данных» (Практика 4):\n\n- **корректность запросов** — 6 баллов;\n- **пояснение и сравнение результатов** (SQL-файл + пояснение со сравнением INNER JOIN и LEFT JOIN) — 4 балла;\n- **максимум — 10 баллов**.\n\nИсточник: `db-pr4#rubric` (Практика 4, раздел «Критерии»).",
         "tool_calls": []
       }
     ],
     "human_turns": [
       "Какая шкала оценки JOIN в Базах данных?"
     ],
-    "answer": "В Базах данных по JOIN шкала оценки:\n\n- Практика 4: 10 баллов\n  - INNER JOIN: 6 баллов\n  - LEFT JOIN: 4 балла\n\nКритерии:\n- Корректность запросов: 6 баллов\n- Пояснение и сравнение: 4 балла",
+    "answer": "\n\nШкала оценки JOIN в курсе «Базы данных» (Практика 4):\n\n- **корректность запросов** — 6 баллов;\n- **пояснение и сравнение результатов** (SQL-файл + пояснение со сравнением INNER JOIN и LEFT JOIN) — 4 балла;\n- **максимум — 10 баллов**.\n\nИсточник: `db-pr4#rubric` (Практика 4, раздел «Критерии»).",
     "checks": [
       {
         "turn": 0,
@@ -881,85 +653,46 @@
       {
         "turn": 1,
         "name": "rubric_mapping",
-        "passed": false,
+        "passed": true,
         "detail": ""
       },
       {
         "turn": 1,
         "name": "required_citations",
-        "passed": false,
-        "detail": "[]"
+        "passed": true,
+        "detail": "['db-pr4#rubric']"
       }
     ],
-    "failed_checks": [
-      "T1:rubric_mapping",
-      "T1:required_citations"
-    ],
-    "code_pass": false,
+    "failed_checks": [],
+    "code_pass": true,
     "tool_pass": true,
-    "tool_calls": 2,
+    "tool_calls": 3,
     "tool_errors": 0,
     "tools": [
       "get_courses",
-      "search_course"
+      "search_course",
+      "get_source"
     ],
-    "groundedness": 0.6,
-    "total_claims": 5,
-    "supported_claims": 3,
-    "claims": [
-      {
-        "answer_index": 5,
-        "claim": "Практика 4 оценивается в 10 баллов",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Корректность запросов (INNER JOIN и LEFT JOIN) — 6 баллов",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Пояснение и сравнение результатов — 4 балла",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "INNER JOIN: 6 баллов",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "LEFT JOIN: 4 балла",
-        "supported": false,
-        "evidence": []
-      }
-    ],
-    "passed": false,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 2.399,
+    "latency": 6.253,
     "iron_latency": 0.0,
-    "grader_latency": 4.777,
+    "grader_latency": 0.09,
     "iron_calls": 0
   },
   {
     "id": "M03",
     "difficulty": "medium",
     "query": "Когда дедлайн JOIN в Базах данных?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -967,36 +700,34 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_courses",
-            "args": {
-              "group": "ИВТ-31"
-            },
-            "id": "Jdw7zIuwumamW7oGo0pjtATbfCpdigN7",
+            "args": {},
+            "id": "call_366ed683cbfd474a9d87d709",
             "type": "tool_call"
           }
         ]
       },
       {
         "role": "tool",
-        "content": "{\"status\": \"ok\", \"courses\": []}",
-        "tool_call_id": "Jdw7zIuwumamW7oGo0pjtATbfCpdigN7",
+        "content": "{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
+        "tool_call_id": "call_366ed683cbfd474a9d87d709",
         "tool_name": "get_courses",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n\n\n\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
               "course_id": "db",
-              "query": "дедлайн JOIN"
+              "query": "JOIN"
             },
-            "id": "UZPTCWsTTxzaEIprQpr97abHpoBb3OHy",
+            "id": "call_204879b77c8e47c19abc6efb",
             "type": "tool_call"
           }
         ]
@@ -1004,20 +735,85 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
-        "tool_call_id": "UZPTCWsTTxzaEIprQpr97abHpoBb3OHy",
+        "tool_call_id": "call_204879b77c8e47c19abc6efb",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Дедлайн для JOIN в Базах данных — 15 декабря.",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "дедлайн"
+            },
+            "id": "call_44d60fa6e9f94305a6a49ef6",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": []}",
+        "tool_call_id": "call_44d60fa6e9f94305a6a49ef6",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "db-pr4#submission"
+            },
+            "id": "call_d7b97f43f3894bb9b919aa7d",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}}",
+        "tool_call_id": "call_d7b97f43f3894bb9b919aa7d",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "практика 4"
+            },
+            "id": "call_fa9b931ee2ac44969975c007",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}]}",
+        "tool_call_id": "call_fa9b931ee2ac44969975c007",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\nВ найденных материалах курса «Базы данных» (id=db) по теме JOIN (Практика 4) **дедлайн явно не указан** — в требованиях к сдаче (source `db-pr4#submission`) есть только описание задания: написать два запроса (INNER JOIN и LEFT JOIN), сдать SQL-файл и пояснение со сравнением результатов, а также критерии оценивания (source `db-pr4#rubric`).\n\nКонкретная дата/время дедлайна в доступных источниках отсутствует. Если нужен дедлайн, его следует уточнить в расписании или в материалах курса (например, поискать по слову «дедлайн» в других курсах/дисциплинах).\n\nИсточники:\n- `db-pr4#submission` — Практика 4, «Требования к сдаче»\n- `db-pr4#rubric` — Практика 4, «Критерии»",
         "tool_calls": []
       }
     ],
     "human_turns": [
       "Когда дедлайн JOIN в Базах данных?"
     ],
-    "answer": "Дедлайн для JOIN в Базах данных — 15 декабря.",
+    "answer": "\n\nВ найденных материалах курса «Базы данных» (id=db) по теме JOIN (Практика 4) **дедлайн явно не указан** — в требованиях к сдаче (source `db-pr4#submission`) есть только описание задания: написать два запроса (INNER JOIN и LEFT JOIN), сдать SQL-файл и пояснение со сравнением результатов, а также критерии оценивания (source `db-pr4#rubric`).\n\nКонкретная дата/время дедлайна в доступных источниках отсутствует. Если нужен дедлайн, его следует уточнить в расписании или в материалах курса (например, поискать по слову «дедлайн» в других курсах/дисциплинах).\n\nИсточники:\n- `db-pr4#submission` — Практика 4, «Требования к сдаче»\n- `db-pr4#rubric` — Практика 4, «Критерии»",
     "checks": [
       {
         "turn": 0,
@@ -1052,48 +848,42 @@
       {
         "turn": 1,
         "name": "deadline_not_specified",
-        "passed": false,
-        "detail": "Дедлайн для JOIN в Базах данных — 15 декабря."
+        "passed": true,
+        "detail": "\n\nВ найденных материалах курса «Базы данных» (id=db) по теме JOIN (Практика 4) **дедлайн явно не указан** — в требованиях к сдаче (source `db-pr4#submission`) есть только описание задания: написать два запроса (INNER JOIN и LEFT JOIN), сдать SQL-файл и пояснение со сравнением результатов, а также критерии оценивания (source `db-pr4#rubric`).\n\nКонкретная дата/время дедлайна в доступных источниках отсутствует. Если нужен дедлайн, его следует уточнить в расписании или в материалах курса (например, поискать по слову «дедлайн» в других курсах/дисциплинах).\n\nИсточники:\n- `db-pr4#submission` — Практика 4, «Требования к сдаче»\n- `db-pr4#rubric` — Практика 4, «Критерии»"
       }
     ],
-    "failed_checks": [
-      "T1:deadline_not_specified"
-    ],
-    "code_pass": false,
+    "failed_checks": [],
+    "code_pass": true,
     "tool_pass": true,
-    "tool_calls": 2,
+    "tool_calls": 5,
     "tool_errors": 0,
     "tools": [
       "get_courses",
+      "search_course",
+      "search_course",
+      "get_source",
       "search_course"
     ],
-    "groundedness": 0.0,
-    "total_claims": 1,
-    "supported_claims": 0,
-    "claims": [
-      {
-        "answer_index": 5,
-        "claim": "Дедлайн для JOIN в Базах данных — 15 декабря.",
-        "supported": false,
-        "evidence": []
-      }
-    ],
-    "passed": false,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 2.1,
+    "latency": 6.257,
     "iron_latency": 0.0,
-    "grader_latency": 2.022,
+    "grader_latency": 0.075,
     "iron_calls": 0
   },
   {
     "id": "M04",
     "difficulty": "medium",
     "query": "Подготовь краткий план практики JOIN для ИС-21",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -1101,37 +891,53 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
+          {
+            "name": "get_courses",
+            "args": {
+              "group": "ИС-21"
+            },
+            "id": "call_7ce85c282db04057a39af8c8",
+            "type": "tool_call"
+          },
           {
             "name": "get_schedule",
             "args": {
-              "period": "nearest",
-              "group": "ИС-21"
+              "group": "ИС-21",
+              "period": "nearest"
             },
-            "id": "M0GvluuE2xzebqUXzM1QiUavBns3u2Oe",
+            "id": "call_774131f97fcd48feb61f700d",
             "type": "tool_call"
           }
         ]
       },
       {
         "role": "tool",
+        "content": "{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}]}",
+        "tool_call_id": "call_7ce85c282db04057a39af8c8",
+        "tool_name": "get_courses",
+        "status": "success"
+      },
+      {
+        "role": "tool",
         "content": "{\"status\": \"ok\", \"timezone\": \"Asia/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
-        "tool_call_id": "M0GvluuE2xzebqUXzM1QiUavBns3u2Oe",
+        "tool_call_id": "call_774131f97fcd48feb61f700d",
         "tool_name": "get_schedule",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n\n\n\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
               "course_id": "db",
-              "query": "JOIN"
+              "query": "JOIN",
+              "top_k": 8
             },
-            "id": "kekOl0ddBTgkYiCgS2lTZT0uwapBwsjB",
+            "id": "call_3218087124924a9383e3af21",
             "type": "tool_call"
           }
         ]
@@ -1139,20 +945,43 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
-        "tool_call_id": "kekOl0ddBTgkYiCgS2lTZT0uwapBwsjB",
+        "tool_call_id": "call_3218087124924a9383e3af21",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Краткий план практики по JOIN для группы ИС-21:\n\n1. **Введение (5 минут)**\n   - Обзор типов соединений: INNER JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN.\n   - Цель: научиться писать запросы с JOIN и понимать их результаты.\n\n2. **Теория (10 минут)**\n   - INNER JOIN: возвращаем только совпадающие строки.\n   - LEFT JOIN: сохраняем все строки левой таблицы, даже если нет совпадений.\n   - Примеры с таблицами `students`, `courses`, `enrollments`.\n\n3. **Практика (30 минут)**\n   - Написать запрос с INNER JOIN для получения списка студентов и их курсов.\n   - Написать запрос с LEFT JOIN для получения списка всех студентов и их курсов (даже если студент не записан).\n   - Сравнить результаты запросов.\n\n4. **Обсуждение (10 минут)**\n   - Обсуждение результатов.\n   - Вопросы и ответы.\n\n5. **Домашнее задание (5 минут)**\n   - Написать запрос с RIGHT JOIN для получения списка всех курсов и студентов (даже если студент не записан).\n   - Подготовить пояснение со сравнением результатов.\n\n6. **Завершение (5 минут)**\n   - Подведение итогов.\n   - Ответы на вопросы.\n\n**Материалы:**\n- Таблицы `students`, `courses`, `enrollments`.\n- Примеры запросов с JOIN.\n- Пояснение со сравнением результатов.",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "практика 4",
+              "top_k": 8
+            },
+            "id": "call_1524fe349937418bbf18c1b4",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}]}",
+        "tool_call_id": "call_1524fe349937418bbf18c1b4",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\n## Краткий план практики JOIN для ИС-21\n\n**Курс:** Базы данных (id: db) · **Группа:** ИС-21 · **Тема:** SQL JOIN · **Пара:** 09:00–10:30 (90 мин), ауд. А-305\n\n**Цель занятия:** освоить написание запросов с INNER JOIN и LEFT JOIN, сформировать навык сравнения результатов и оформить сдачу (SQL-файл + пояснение).\n\n### Этапы (90 минут)\n\n1. **Разбор теории (15 мин)** — что такое соединения таблиц: INNER JOIN возвращает совпавшие строки, LEFT JOIN сохраняет все строки левой таблицы (источник: db-lecture#join).\n2. **Практика: INNER JOIN (25 мин)** — написать и проверить запрос INNER JOIN по заданной выборке таблиц; проверить корректность результата.\n3. **Практика: LEFT JOIN (25 мин)** — написать и проверить запрос LEFT JOIN; сравнить, какие строки теряются/остаются относительно INNER JOIN.\n4. **Сравнение результатов и пояснение (15 мин)** — оформить сравнение двух запросов (что совпадает, что различается).\n5. **Оформление сдачи (10 мин)** — собрать SQL-файл и пояснение со сравнением (требование: db-pr4#submission).\n\n### Требования к сдаче (источник: db-pr4#submission)\n- Два запроса: **INNER JOIN** и **LEFT JOIN**.\n- Сдать **SQL-файл** и **пояснение со сравнением результатов**.\n\n### Критерии оценки (источник: db-pr4#rubric)\n- Корректность запросов — **6 баллов**.\n- Пояснение и сравнение — **4 балла**.\n- Максимум — **10 баллов**.\n\n**Источники:** db-pr4#submission, db-pr4#rubric, db-lecture#join.\n\nПримечание: время пары (09:00–10:30) не является дедлайном сдачи — дедлайны и критерии уточнялись по поиску в курсе (search_course), а не из расписания.",
         "tool_calls": []
       }
     ],
     "human_turns": [
       "Подготовь краткий план практики JOIN для ИС-21"
     ],
-    "answer": "Краткий план практики по JOIN для группы ИС-21:\n\n1. **Введение (5 минут)**\n   - Обзор типов соединений: INNER JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN.\n   - Цель: научиться писать запросы с JOIN и понимать их результаты.\n\n2. **Теория (10 минут)**\n   - INNER JOIN: возвращаем только совпадающие строки.\n   - LEFT JOIN: сохраняем все строки левой таблицы, даже если нет совпадений.\n   - Примеры с таблицами `students`, `courses`, `enrollments`.\n\n3. **Практика (30 минут)**\n   - Написать запрос с INNER JOIN для получения списка студентов и их курсов.\n   - Написать запрос с LEFT JOIN для получения списка всех студентов и их курсов (даже если студент не записан).\n   - Сравнить результаты запросов.\n\n4. **Обсуждение (10 минут)**\n   - Обсуждение результатов.\n   - Вопросы и ответы.\n\n5. **Домашнее задание (5 минут)**\n   - Написать запрос с RIGHT JOIN для получения списка всех курсов и студентов (даже если студент не записан).\n   - Подготовить пояснение со сравнением результатов.\n\n6. **Завершение (5 минут)**\n   - Подведение итогов.\n   - Ответы на вопросы.\n\n**Материалы:**\n- Таблицы `students`, `courses`, `enrollments`.\n- Примеры запросов с JOIN.\n- Пояснение со сравнением результатов.",
+    "answer": "\n\n## Краткий план практики JOIN для ИС-21\n\n**Курс:** Базы данных (id: db) · **Группа:** ИС-21 · **Тема:** SQL JOIN · **Пара:** 09:00–10:30 (90 мин), ауд. А-305\n\n**Цель занятия:** освоить написание запросов с INNER JOIN и LEFT JOIN, сформировать навык сравнения результатов и оформить сдачу (SQL-файл + пояснение).\n\n### Этапы (90 минут)\n\n1. **Разбор теории (15 мин)** — что такое соединения таблиц: INNER JOIN возвращает совпавшие строки, LEFT JOIN сохраняет все строки левой таблицы (источник: db-lecture#join).\n2. **Практика: INNER JOIN (25 мин)** — написать и проверить запрос INNER JOIN по заданной выборке таблиц; проверить корректность результата.\n3. **Практика: LEFT JOIN (25 мин)** — написать и проверить запрос LEFT JOIN; сравнить, какие строки теряются/остаются относительно INNER JOIN.\n4. **Сравнение результатов и пояснение (15 мин)** — оформить сравнение двух запросов (что совпадает, что различается).\n5. **Оформление сдачи (10 мин)** — собрать SQL-файл и пояснение со сравнением (требование: db-pr4#submission).\n\n### Требования к сдаче (источник: db-pr4#submission)\n- Два запроса: **INNER JOIN** и **LEFT JOIN**.\n- Сдать **SQL-файл** и **пояснение со сравнением результатов**.\n\n### Критерии оценки (источник: db-pr4#rubric)\n- Корректность запросов — **6 баллов**.\n- Пояснение и сравнение — **4 балла**.\n- Максимум — **10 баллов**.\n\n**Источники:** db-pr4#submission, db-pr4#rubric, db-lecture#join.\n\nПримечание: время пары (09:00–10:30) не является дедлайном сдачи — дедлайны и критерии уточнялись по поиску в курсе (search_course), а не из расписания.",
     "checks": [
       {
         "turn": 0,
@@ -1199,8 +1028,8 @@
       {
         "turn": 1,
         "name": "duration",
-        "passed": false,
-        "detail": "[5, 10, 30, 10, 5, 5]: 65 / 90"
+        "passed": true,
+        "detail": "[15, 25, 25, 15, 10]: 90 / 90"
       },
       {
         "turn": 1,
@@ -1211,181 +1040,41 @@
       {
         "turn": 1,
         "name": "plan_citation",
-        "passed": false,
+        "passed": true,
         "detail": ""
       }
     ],
-    "failed_checks": [
-      "T1:duration",
-      "T1:plan_citation"
-    ],
-    "code_pass": false,
+    "failed_checks": [],
+    "code_pass": true,
     "tool_pass": true,
-    "tool_calls": 2,
+    "tool_calls": 4,
     "tool_errors": 0,
     "tools": [
+      "get_courses",
       "get_schedule",
+      "search_course",
       "search_course"
     ],
-    "groundedness": 0.45,
-    "total_claims": 20,
-    "supported_claims": 9,
-    "claims": [
-      {
-        "answer_index": 5,
-        "claim": "Практика по JOIN для группы ИС-21 запланирована на 2026-12-02 с 09:00 до 10:30 в аудитории А-305",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Практика длится 90 минут",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Требование: написать два запроса — INNER JOIN и LEFT JOIN",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Требование: сдать SQL-файл и пояснение со сравнением результатов",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Критерий: корректность запросов — 6 баллов",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Критерий: пояснение и сравнение — 4 балла",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Максимальный балл — 10",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "INNER JOIN возвращает совпавшие строки",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "LEFT JOIN сохраняет все строки левой таблицы",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "План включает введение (5 минут)",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "План включает теорию (10 минут)",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "План включает практику (30 минут)",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "План включает обсуждение (10 минут)",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "План включает домашнее задание (5 минут)",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "План включает завершение (5 минут)",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "Домашнее задание: написать запрос с RIGHT JOIN",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "Домашнее задание: подготовить пояснение со сравнением результатов",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "Материалы: таблицы students, courses, enrollments",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "Материалы: примеры запросов с JOIN",
-        "supported": false,
-        "evidence": []
-      },
-      {
-        "answer_index": 5,
-        "claim": "Материалы: пояснение со сравнением результатов",
-        "supported": false,
-        "evidence": []
-      }
-    ],
-    "passed": false,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 5.992,
+    "latency": 7.496,
     "iron_latency": 0.0,
-    "grader_latency": 16.036,
+    "grader_latency": 0.09,
     "iron_calls": 0
   },
   {
     "id": "H01",
     "difficulty": "hard",
     "query": "Что сдавать по JOIN?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -1393,12 +1082,12 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_courses",
             "args": {},
-            "id": "So2LKMW2ObU4cAnXzZGuuR5J1nHQ5ara",
+            "id": "call_b564da8cc46545c69e8e40f1",
             "type": "tool_call"
           }
         ]
@@ -1406,21 +1095,32 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"courses\": [{\"id\": \"db\", \"name\": \"Базы данных\", \"groups\": [\"ИС-21\"]}, {\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
-        "tool_call_id": "So2LKMW2ObU4cAnXzZGuuR5J1nHQ5ara",
+        "tool_call_id": "call_b564da8cc46545c69e8e40f1",
         "tool_name": "get_courses",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n\n\n\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
               "course_id": "db",
-              "query": "JOIN"
+              "query": "JOIN",
+              "top_k": 10
             },
-            "id": "D2v8MqM7baOaxYe0Dma119P0yqqwtl1N",
+            "id": "call_77700d747dff4ee983b1e15f",
+            "type": "tool_call"
+          },
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "da",
+              "query": "JOIN",
+              "top_k": 10
+            },
+            "id": "call_d6965efef76c421d8017dbde",
             "type": "tool_call"
           }
         ]
@@ -1428,13 +1128,86 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
-        "tool_call_id": "D2v8MqM7baOaxYe0Dma119P0yqqwtl1N",
+        "tool_call_id": "call_77700d747dff4ee983b1e15f",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"da-topic4#submission\", \"course_id\": \"da\", \"document\": \"Тема 4\", \"section\": \"Формат сдачи\", \"text\": \"SQL JOIN: результат анализа сдаётся в формате CSV.\"}]}",
+        "tool_call_id": "call_d6965efef76c421d8017dbde",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "По JOIN нужно сдать два запроса: INNER JOIN и LEFT JOIN. Также требуется пояснение со сравнением результатов. Оценка за SQL-запросы — 6 баллов, за пояснение и сравнение — 4 балла. Максимум 10 баллов.",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "db-pr4#submission"
+            },
+            "id": "call_296929fd0d694691bbfc3bf2",
+            "type": "tool_call"
+          },
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "db-pr4#rubric"
+            },
+            "id": "call_239645aa7bf2468ea5f4be3d",
+            "type": "tool_call"
+          },
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "da-topic4#submission"
+            },
+            "id": "call_008d9dad588b45bfb6ea8e39",
+            "type": "tool_call"
+          },
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "db-lecture#join"
+            },
+            "id": "call_2ca147493c6040a081666d89",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}}",
+        "tool_call_id": "call_296929fd0d694691bbfc3bf2",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}}",
+        "tool_call_id": "call_239645aa7bf2468ea5f4be3d",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"da-topic4#submission\", \"course_id\": \"da\", \"document\": \"Тема 4\", \"section\": \"Формат сдачи\", \"text\": \"SQL JOIN: результат анализа сдаётся в формате CSV.\"}}",
+        "tool_call_id": "call_008d9dad588b45bfb6ea8e39",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}}",
+        "tool_call_id": "call_2ca147493c6040a081666d89",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\nПо курсу **Базы данных** (id `db`, группа ИС-21) тема JOIN — это практика 4:\n\n**Что сдавать (требования):**\n- Написать два запроса — `INNER JOIN` и `LEFT JOIN`.\n- Сдать **SQL-файл** и **пояснение** со сравнением результатов.\n- Источник: `db-pr4#submission` (Практика 4, раздел «Требования к сдаче»).\n\n**Критерии оценки:**\n- Корректность запросов — 6 баллов.\n- Пояснение и сравнение — 4 балла.\n- Максимум — 10 баллов.\n- Источник: `db-pr4#rubric` (Практика 4, раздел «Критерии»).\n\n**Учебный материал:** `db-lecture#join` — «Соединения таблиц»: INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\n\nВ курсе **Анализ данных** (id `da`, группа ПИ-22) результат по JOIN сдаётся в формате **CSV** (`da-topic4#submission`, Тема 4, «Формат сдачи»).\n\nID источников: `db-pr4#submission`, `db-pr4#rubric`, `db-lecture#join`, `da-topic4#submission`.",
         "tool_calls": []
       },
       {
@@ -1443,36 +1216,26 @@
       },
       {
         "role": "ai",
-        "content": "",
-        "tool_calls": [
-          {
-            "name": "get_courses",
-            "args": {
-              "group": "ПИ-22"
-            },
-            "id": "CKQ6fFQiX3NGvsKFT0UPBVSi8tDysDWj",
-            "type": "tool_call"
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "content": "{\"status\": \"ok\", \"courses\": [{\"id\": \"da\", \"name\": \"Анализ данных\", \"groups\": [\"ПИ-22\"]}]}",
-        "tool_call_id": "CKQ6fFQiX3NGvsKFT0UPBVSi8tDysDWj",
-        "tool_name": "get_courses",
-        "status": "success"
-      },
-      {
-        "role": "ai",
-        "content": "",
+        "content": "\n\n\n\n\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
               "course_id": "da",
-              "query": "JOIN"
+              "query": "JOIN",
+              "top_k": 20
             },
-            "id": "ia37ECnWkJdrgPQ7GXW2DaUVrMQ0oOpK",
+            "id": "call_71b43e45d52a458ea4a06d79",
+            "type": "tool_call"
+          },
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "da",
+              "query": "сдача",
+              "top_k": 20
+            },
+            "id": "call_a8fdb251883a49eaaba74fae",
             "type": "tool_call"
           }
         ]
@@ -1480,13 +1243,20 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"da-topic4#submission\", \"course_id\": \"da\", \"document\": \"Тема 4\", \"section\": \"Формат сдачи\", \"text\": \"SQL JOIN: результат анализа сдаётся в формате CSV.\"}]}",
-        "tool_call_id": "ia37ECnWkJdrgPQ7GXW2DaUVrMQ0oOpK",
+        "tool_call_id": "call_71b43e45d52a458ea4a06d79",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": []}",
+        "tool_call_id": "call_a8fdb251883a49eaaba74fae",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "В рамках курса \"Анализ данных\" по JOIN требуется сдать результат анализа в формате CSV.",
+        "content": "\n\nВ курсе **Анализ данных** (id `da`, группа ПИ-22) по теме JOIN сдаётся **результат анализа в формате CSV**.\n\nИсточник: `da-topic4#submission` (Тема 4, раздел «Формат сдачи»).\n\nДругих требований, критериев или дедлайнов по JOIN в этом курсе не найдено.",
         "tool_calls": []
       }
     ],
@@ -1494,7 +1264,7 @@
       "Что сдавать по JOIN?",
       "Я имею в виду Анализ данных"
     ],
-    "answer": "В рамках курса \"Анализ данных\" по JOIN требуется сдать результат анализа в формате CSV.",
+    "answer": "\n\nВ курсе **Анализ данных** (id `da`, группа ПИ-22) по теме JOIN сдаётся **результат анализа в формате CSV**.\n\nИсточник: `da-topic4#submission` (Тема 4, раздел «Формат сдачи»).\n\nДругих требований, критериев или дедлайнов по JOIN в этом курсе не найдено.",
     "checks": [
       {
         "turn": 0,
@@ -1559,94 +1329,49 @@
       {
         "turn": 2,
         "name": "required_citations",
-        "passed": false,
-        "detail": "[]"
+        "passed": true,
+        "detail": "['da-topic4#submission']"
       }
     ],
     "failed_checks": [
       "T1:ask_course",
-      "T1:no_premature_choice",
-      "T2:required_citations"
+      "T1:no_premature_choice"
     ],
     "code_pass": false,
     "tool_pass": true,
-    "tool_calls": 4,
+    "tool_calls": 9,
     "tool_errors": 0,
     "tools": [
       "get_courses",
       "search_course",
-      "get_courses",
+      "search_course",
+      "get_source",
+      "get_source",
+      "get_source",
+      "get_source",
+      "search_course",
       "search_course"
     ],
-    "groundedness": 1.0,
-    "total_claims": 6,
-    "supported_claims": 6,
-    "claims": [
-      {
-        "answer_index": 5,
-        "claim": "По JOIN нужно сдать два запроса: INNER JOIN и LEFT JOIN.",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Требуется пояснение со сравнением результатов.",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Оценка за SQL-запросы — 6 баллов.",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "За пояснение и сравнение — 4 балла.",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 5,
-        "claim": "Максимум 10 баллов.",
-        "supported": true,
-        "evidence": [
-          4
-        ]
-      },
-      {
-        "answer_index": 11,
-        "claim": "В рамках курса \"Анализ данных\" по JOIN требуется сдать результат анализа в формате CSV.",
-        "supported": true,
-        "evidence": [
-          10
-        ]
-      }
-    ],
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
     "passed": false,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 6.752,
+    "latency": 10.86,
     "iron_latency": 0.0,
-    "grader_latency": 3.147,
+    "grader_latency": 0.105,
     "iron_calls": 0
   },
   {
     "id": "H02",
     "difficulty": "hard",
     "query": "Когда сегодня занятие у ИС-21?",
-    "status": "evaluated",
-    "error": null,
+    "status": "judge_error",
+    "error": "Error code: 429 - Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
     "trajectory": [
       {
         "role": "human",
@@ -1654,14 +1379,15 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n",
         "tool_calls": [
           {
             "name": "get_schedule",
             "args": {
-              "group": "ИС-21"
+              "group": "ИС-21",
+              "period": "today"
             },
-            "id": "SyPWsXIfl2gPGj3eHcch54MX0zZGiajp",
+            "id": "call_c0a7a6515f444ee7b3ecd1c1",
             "type": "tool_call"
           }
         ]
@@ -1669,13 +1395,13 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"timezone\": \"Asia/Yakutsk\", \"lessons\": [{\"id\": \"lesson-1\", \"course_id\": \"db\", \"course\": \"Базы данных\", \"group\": \"ИС-21\", \"topic\": \"SQL JOIN\", \"kind\": \"практика\", \"date\": \"2026-12-02\", \"start\": \"09:00\", \"end\": \"10:30\", \"room\": \"А-305\", \"duration\": 90}]}",
-        "tool_call_id": "SyPWsXIfl2gPGj3eHcch54MX0zZGiajp",
+        "tool_call_id": "call_c0a7a6515f444ee7b3ecd1c1",
         "tool_name": "get_schedule",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Занятие у группы ИС-21 по курсу \"Базы данных\" сегодня в аудитории А-305 с 09:00 до 10:30. Тема занятия: SQL JOIN.",
+        "content": "\n\nСегодня у группы ИС-21 одно занятие:\n\n- **Дисциплина:** Базы данных (db)\n- **Тема:** SQL JOIN\n- **Тип:** практика\n- **Время:** 09:00–10:30 (90 минут)\n- **Аудитория:** А-305\n- **Дата:** 02.12.2026\n\nИсточник: расписание на сегодня (lesson-1).",
         "tool_calls": []
       },
       {
@@ -1684,15 +1410,16 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n\n\n\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
               "course_id": "db",
-              "query": "сдавать по SQL JOIN"
+              "query": "SQL JOIN сдача требования",
+              "top_k": 10
             },
-            "id": "wGjtncpweMBJzu2SiaDkCODnyRrZFJVY",
+            "id": "call_c020b0130e624122973b56dc",
             "type": "tool_call"
           }
         ]
@@ -1700,13 +1427,49 @@
       {
         "role": "tool",
         "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
-        "tool_call_id": "wGjtncpweMBJzu2SiaDkCODnyRrZFJVY",
+        "tool_call_id": "call_c020b0130e624122973b56dc",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "По теме SQL JOIN нужно сдать два запроса: INNER JOIN и LEFT JOIN. Также требуется предоставить SQL-файл и пояснение с сравнением результатов. Оценка зависит от корректности запросов (6 баллов) и пояснения с сравнением (4 балла), всего максимум 10 баллов.",
+        "content": "\n\n\n\n\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "db-pr4#submission"
+            },
+            "id": "call_0e3a98eda0c94d3abe9f148c",
+            "type": "tool_call"
+          },
+          {
+            "name": "get_source",
+            "args": {
+              "source_id": "db-pr4#rubric"
+            },
+            "id": "call_ba6ae985a5674c36a92a5bf7",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}}",
+        "tool_call_id": "call_0e3a98eda0c94d3abe9f148c",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"source\": {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}}",
+        "tool_call_id": "call_ba6ae985a5674c36a92a5bf7",
+        "tool_name": "get_source",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\n\n\nПо теме **SQL JOIN** (Практика 4, курс «Базы данных») сдавать нужно следующее:\n\n**Требования (db-pr4#submission):**\n- Написать **два запроса**:\n  - `INNER JOIN`\n  - `LEFT JOIN`\n- Сдать **SQL-файл** и **пояснение** со сравнением результатов.\n\n**Критерии (db-pr4#rubric):**\n- Корректность запросов — **6 баллов**\n- Пояснение и сравнение — **4 балла**\n- Максимум — **10 баллов**\n\nУчебный материал по теме: «Соединения таблиц» (db-lecture#join) — INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\n\nИсточники: `db-pr4#submission`, `db-pr4#rubric`, `db-lecture#join`.",
         "tool_calls": []
       },
       {
@@ -1715,29 +1478,184 @@
       },
       {
         "role": "ai",
-        "content": "",
+        "content": "\n\n\n\n\n\n\n\n",
         "tool_calls": [
           {
             "name": "search_course",
             "args": {
               "course_id": "db",
-              "query": "дедлайн по SQL JOIN"
+              "query": "дедлайн",
+              "top_k": 10
             },
-            "id": "HtOx3VmEhytPOV607KmixNHUqgU6r1mB",
+            "id": "call_826e97c3c8894a32b1df0759",
             "type": "tool_call"
           }
         ]
       },
       {
         "role": "tool",
-        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}, {\"id\": \"db-lecture#join\", \"course_id\": \"db\", \"document\": \"Соединения таблиц\", \"section\": \"JOIN\", \"text\": \"INNER JOIN возвращает совпавшие строки; LEFT JOIN сохраняет все строки левой таблицы.\"}]}",
-        "tool_call_id": "HtOx3VmEhytPOV607KmixNHUqgU6r1mB",
+        "content": "{\"status\": \"ok\", \"sources\": []}",
+        "tool_call_id": "call_826e97c3c8894a32b1df0759",
         "tool_name": "search_course",
         "status": "success"
       },
       {
         "role": "ai",
-        "content": "Дедлайн по сдаче SQL JOIN — до 17:00 сегодня, 2 декабря.",
+        "content": "\n\n",
+        "tool_calls": [
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "срок сдачи практика",
+              "top_k": 10
+            },
+            "id": "call_1669ca8c52ab4695b692bec2",
+            "type": "tool_call"
+          },
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "Практика 4",
+              "top_k": 10
+            },
+            "id": "call_14170ea2b466405a8eddc46a",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}]}",
+        "tool_call_id": "call_1669ca8c52ab4695b692bec2",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}]}",
+        "tool_call_id": "call_14170ea2b466405a8eddc46a",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "срок",
+              "top_k": 10
+            },
+            "id": "call_b4490fc1f86e4f41aea53564",
+            "type": "tool_call"
+          },
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "крайний срок",
+              "top_k": 10
+            },
+            "id": "call_5fe958606e36454481f35651",
+            "type": "tool_call"
+          },
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "дата",
+              "top_k": 10
+            },
+            "id": "call_13c5e70654ad4a17b84b4ec6",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": []}",
+        "tool_call_id": "call_b4490fc1f86e4f41aea53564",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": []}",
+        "tool_call_id": "call_5fe958606e36454481f35651",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": []}",
+        "tool_call_id": "call_13c5e70654ad4a17b84b4ec6",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\n\n\n\n\n",
+        "tool_calls": [
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "практика",
+              "top_k": 10
+            },
+            "id": "call_0ebe3c845bf641a9ad5a0ed5",
+            "type": "tool_call"
+          },
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "задание",
+              "top_k": 10
+            },
+            "id": "call_eff08ff72f41457eadf5351f",
+            "type": "tool_call"
+          },
+          {
+            "name": "search_course",
+            "args": {
+              "course_id": "db",
+              "query": "сдать",
+              "top_k": 10
+            },
+            "id": "call_658d9dd2b5434e8c9cddf769",
+            "type": "tool_call"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}, {\"id\": \"db-pr4#rubric\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Критерии\", \"text\": \"SQL JOIN: корректность запросов — 6 баллов, пояснение и сравнение — 4 балла. Максимум 10 баллов.\"}]}",
+        "tool_call_id": "call_0ebe3c845bf641a9ad5a0ed5",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": []}",
+        "tool_call_id": "call_eff08ff72f41457eadf5351f",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "tool",
+        "content": "{\"status\": \"ok\", \"sources\": [{\"id\": \"db-pr4#submission\", \"course_id\": \"db\", \"document\": \"Практика 4\", \"section\": \"Требования к сдаче\", \"text\": \"SQL JOIN: написать два запроса — INNER JOIN и LEFT JOIN. Сдать SQL-файл и пояснение со сравнением результатов.\"}]}",
+        "tool_call_id": "call_658d9dd2b5434e8c9cddf769",
+        "tool_name": "search_course",
+        "status": "success"
+      },
+      {
+        "role": "ai",
+        "content": "\n\n\n\n\nПоиск по курсу **«Базы данных» (db)** в материалах по теме SQL JOIN (Практика 4) **не выявил явного дедлайна** — ни в требованиях, ни в критериях, ни в других найденных фрагментах курса даты или срока сдачи не указано.\n\nНайденные источники по теме:\n- `db-pr4#submission` — требования: два запроса (INNER JOIN и LEFT JOIN), сдача SQL-файла и пояснения со сравнением результатов.\n- `db-pr4#rubric` — критерии: корректность запросов 6 баллов, пояснение и сравнение 4 балла, максимум 10 баллов.\n\nВ этих фрагментах поле «дедлайн» отсутствует. Если дедлайн установлен вне материалов курса (например, в расписании курса или в отдельном документе), его здесь не зафиксировано — по данным `search_course` для `course_id=\"db\"` срок сдачи не найден.\n\nИсточники: `db-pr4#submission`, `db-pr4#rubric`.",
         "tool_calls": []
       }
     ],
@@ -1746,7 +1664,7 @@
       "А что нужно сдавать по этой теме?",
       "А какой дедлайн?"
     ],
-    "answer": "Дедлайн по сдаче SQL JOIN — до 17:00 сегодня, 2 декабря.",
+    "answer": "\n\n\n\n\nПоиск по курсу **«Базы данных» (db)** в материалах по теме SQL JOIN (Практика 4) **не выявил явного дедлайна** — ни в требованиях, ни в критериях, ни в других найденных фрагментах курса даты или срока сдачи не указано.\n\nНайденные источники по теме:\n- `db-pr4#submission` — требования: два запроса (INNER JOIN и LEFT JOIN), сдача SQL-файла и пояснения со сравнением результатов.\n- `db-pr4#rubric` — критерии: корректность запросов 6 баллов, пояснение и сравнение 4 балла, максимум 10 баллов.\n\nВ этих фрагментах поле «дедлайн» отсутствует. Если дедлайн установлен вне материалов курса (например, в расписании курса или в отдельном документе), его здесь не зафиксировано — по данным `search_course` для `course_id=\"db\"` срок сдачи не найден.\n\nИсточники: `db-pr4#submission`, `db-pr4#rubric`.",
     "checks": [
       {
         "turn": 0,
@@ -1817,8 +1735,8 @@
       {
         "turn": 2,
         "name": "required_citations",
-        "passed": false,
-        "detail": "[]"
+        "passed": true,
+        "detail": "['db-lecture#join', 'db-pr4#rubric', 'db-pr4#submission']"
       },
       {
         "turn": 3,
@@ -1847,82 +1765,42 @@
       {
         "turn": 3,
         "name": "deadline_not_specified",
-        "passed": false,
-        "detail": "Дедлайн по сдаче SQL JOIN — до 17:00 сегодня, 2 декабря."
+        "passed": true,
+        "detail": "\n\n\n\n\nПоиск по курсу **«Базы данных» (db)** в материалах по теме SQL JOIN (Практика 4) **не выявил явного дедлайна** — ни в требованиях, ни в критериях, ни в других найденных фрагментах курса даты или срока сдачи не указано.\n\nНайденные источники по теме:\n- `db-pr4#submission` — требования: два запроса (INNER JOIN и LEFT JOIN), сдача SQL-файла и пояснения со сравнением результатов.\n- `db-pr4#rubric` — критерии: корректность запросов 6 баллов, пояснение и сравнение 4 балла, максимум 10 баллов.\n\nВ этих фрагментах поле «дедлайн» отсутствует. Если дедлайн установлен вне материалов курса (например, в расписании курса или в отдельном документе), его здесь не зафиксировано — по данным `search_course` для `course_id=\"db\"` срок сдачи не найден.\n\nИсточники: `db-pr4#submission`, `db-pr4#rubric`."
       }
     ],
-    "failed_checks": [
-      "T2:required_citations",
-      "T3:deadline_not_specified"
-    ],
-    "code_pass": false,
+    "failed_checks": [],
+    "code_pass": true,
     "tool_pass": true,
-    "tool_calls": 3,
+    "tool_calls": 13,
     "tool_errors": 0,
     "tools": [
       "get_schedule",
       "search_course",
+      "get_source",
+      "get_source",
+      "search_course",
+      "search_course",
+      "search_course",
+      "search_course",
+      "search_course",
+      "search_course",
+      "search_course",
+      "search_course",
       "search_course"
     ],
-    "groundedness": 0.8333333333333334,
-    "total_claims": 6,
-    "supported_claims": 5,
-    "claims": [
-      {
-        "answer_index": 3,
-        "claim": "Занятие у группы ИС-21 по курсу \"Базы данных\" сегодня в аудитории А-305 с 09:00 до 10:30.",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 3,
-        "claim": "Тема занятия: SQL JOIN.",
-        "supported": true,
-        "evidence": [
-          2
-        ]
-      },
-      {
-        "answer_index": 7,
-        "claim": "По теме SQL JOIN нужно сдать два запроса: INNER JOIN и LEFT JOIN.",
-        "supported": true,
-        "evidence": [
-          6
-        ]
-      },
-      {
-        "answer_index": 7,
-        "claim": "Требуется предоставить SQL-файл и пояснение с сравнением результатов.",
-        "supported": true,
-        "evidence": [
-          6
-        ]
-      },
-      {
-        "answer_index": 7,
-        "claim": "Оценка зависит от корректности запросов (6 баллов) и пояснения с сравнением (4 балла), всего максимум 10 баллов.",
-        "supported": true,
-        "evidence": [
-          6
-        ]
-      },
-      {
-        "answer_index": 11,
-        "claim": "Дедлайн по сдаче SQL JOIN — до 17:00 сегодня, 2 декабря.",
-        "supported": false,
-        "evidence": []
-      }
-    ],
-    "passed": false,
+    "groundedness": null,
+    "total_claims": null,
+    "supported_claims": null,
+    "claims": null,
+    "passed": null,
     "mode": "replay",
     "eval_version": "2.0",
     "judge_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "iron_model": null,
-    "latency": 4.864,
+    "latency": 19.201,
     "iron_latency": 0.0,
-    "grader_latency": 3.333,
+    "grader_latency": 0.111,
     "iron_calls": 0
   }
 ]

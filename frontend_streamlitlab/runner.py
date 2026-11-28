@@ -11,7 +11,7 @@ from langchain_core.tracers.context import collect_runs, run_collector_var
 from langsmith import tracing_context
 
 from app.db import Database
-from app.llm import LLM
+from app.agent.gateway import LLM
 from app.main import create_app
 
 from .fixtures import (
@@ -221,7 +221,7 @@ class ScenarioRun:
         if response["http"] != 200:
             return
         body = response["body"]
-        for key in ("question", "note", "result", "used_context"):
+        for key in ("answer", "question", "note", "result", "used_context"):
             if key in body:
                 item[key] = body[key]
         if not self.supported:

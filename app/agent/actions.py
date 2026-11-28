@@ -3,14 +3,14 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from .approvals import create_preview
-from .db import Database, require_scope
-from .llm import LLM
-from .model import AgentRequest, Draft, Retrieval, Review, Schedule
-from .tools.draft import prepare_draft
-from .tools.retrieval import retrieval
-from .tools.review import prepare_review
-from .tools.schedule import schedule
+from ..approvals import create_preview
+from ..db import Database, require_scope
+from ..model import AgentRequest, Draft, Retrieval, Review, Schedule
+from ..tools.draft import prepare_draft
+from ..tools.retrieval import retrieval
+from ..tools.review import prepare_review
+from ..tools.schedule import schedule
+from .gateway import LLM
 
 
 class AgentState(TypedDict):
@@ -19,7 +19,7 @@ class AgentState(TypedDict):
     result: dict
 
 
-def create_graph(db: Database, model: Callable[[], LLM] = LLM):
+def create_action_graph(db: Database, model: Callable[[], LLM] = LLM):
     def authorize(state: AgentState):
         scope = state["request"].scope
         if scope:

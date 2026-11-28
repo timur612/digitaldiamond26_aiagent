@@ -91,14 +91,14 @@ export function formatPayload(
   return { text, artifact };
 }
 
-function scheduleRequest(text: string, day: string, teaching: Course[], scope?: Course): AgentRequest | undefined {
+function scheduleRequest(text: string, day: string, teaching: Course[]): AgentRequest | undefined {
   if (/подготов|созда|состав|найди|проверь/i.test(text)) return;
   const match = /расписани|аудитори|во сколько|какие (?:у меня )?(?:пары|занятия)|что у меня|что (?:за занятие|завтра|сегодня)|ближайш/i.test(text);
   if (!match) return;
   const matched = teaching.filter(pair => text.toLowerCase().includes(pair.study_group.toLowerCase())
     || text.toLowerCase().includes(pair.course.toLowerCase()));
   if (/\p{L}{2,5}-\d{1,4}/u.test(text) && !matched.length) return;
-  const selected = matched.length === 1 ? matched[0] : scope && !matched.length ? scope : undefined;
+  const selected = matched.length === 1 ? matched[0] : undefined;
   let start = /завтра/i.test(text) ? shiftDay(day, 1) : day;
   let end = /ближайш/i.test(text) ? shiftDay(start, 13) : start;
   if (/недел/i.test(text)) {
@@ -136,7 +136,7 @@ export async function sendToAgent(
     ? `${lesson.course}, ${lesson.study_group}, тема «${lesson.title}», ${lesson.day} ${lessonTime(lesson)}, аудитория ${lesson.room}`
     : scope ? `${scope.course}, ${scope.study_group}` : "";
   const fullText = [text, context && `Контекст: ${context}.`, attachments].filter(Boolean).join("\n\n");
-  let request = scheduleRequest(text, day, teaching, action === "schedule" ? undefined : scope);
+  let request = action === "schedule" ? scheduleRequest(text, day, teaching) : undefined;
 
   if (scope && action === "materials") {
     const requirements = /требовани|домашн|что сдавать/i.test(text);
@@ -187,7 +187,8 @@ export async function sendToAgent(
       onThread(thread);
       const turn = await api.turn(thread, fullText, signal, update);
       response = turn.result ? formatPayload(turn.result, day, scope) : { text: "" };
-      response.text = [response.text, turn.question || (!turn.result && turn.note), !turn.result && !turn.question && !turn.note && "Уточните запрос или выберите действие."].filter(Boolean).join("\n\n");
+      response.text = [turn.answer || response.text, turn.question || (!turn.result && turn.note)].filter(Boolean).join("\n\n")
+        || "Уточните запрос или выберите действие.";
       if (turn.result && turn.action && turn.action in toolNames) {
         update(tool(toolNames[turn.action as keyof typeof toolNames], "success"));
       }

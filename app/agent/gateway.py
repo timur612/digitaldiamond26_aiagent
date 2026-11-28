@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
@@ -22,7 +24,7 @@ class ModelOutputError(ModelError):
     pass
 
 
-def _text(content: str | list) -> str:
+def message_text(content: str | list) -> str:
     if isinstance(content, list):
         content = "".join(
             block if isinstance(block, str) else block.get("text", "")
@@ -62,10 +64,11 @@ class LLM:
 
     def generate(self, instructions: str, data: str) -> str:
         response = _invoke(self.client, [("system", instructions), ("human", data)])
-        return _text(response.content)
+        return message_text(response.content)
 
     def generate_structured(
         self, schema: type[Structured], instructions: str, data: str, *, local_example: Structured,
+        local_format: str = "Верни один JSON-объект с оценкой текущей работы.",
     ) -> Structured:
         messages = [("system", instructions), ("human", data)]
         try:
@@ -78,12 +81,12 @@ class LLM:
 
             messages[0] = (
                 "system",
-                instructions + "\nПример формата ответа для другой работы, с другими баллами:\n"
+                instructions + "\nПример формата ответа для другой задачи:\n"
                 + local_example.model_dump_json()
-                + "\nВерни один JSON-объект с оценкой текущей работы.",
+                + "\n" + local_format,
             )
             response = _invoke(self.client, messages, response_format={"type": "json_object"})
-            content = _text(response.content)
+            content = message_text(response.content)
             fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", content, flags=re.DOTALL | re.IGNORECASE)
             return schema.model_validate_json(fence[1] if fence else content)
         except (ValidationError, OutputParserException) as exc:
@@ -94,3 +97,7 @@ class LLM:
         if response.invalid_tool_calls or len(response.tool_calls) != 1:
             return None
         return response.tool_calls[0]
+
+    def converse(self, messages: list[BaseMessage], tools: list, config: RunnableConfig) -> AIMessage:
+        runnable = self.client.bind_tools(tools) if tools else self.client
+        return _invoke(runnable, messages, config=config)

@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import Field, StringConstraints, TypeAdapter, ValidationError
 
 from ..db import Conflict, Database, NotFound, require_scope
-from ..llm import LLM, ModelOutputError
+from ..agent.gateway import LLM, ModelOutputError
 from ..model import Input, Review, Rubric
 
 RubricJSON = TypeAdapter(Rubric)
