@@ -5,26 +5,29 @@ from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, Syst
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
-from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from pydantic import TypeAdapter
 
 from .. import approvals
-from ..db import Forbidden, require_scope, teaching_pairs
-from ..model import AgentRequest, Draft, Retrieval
-from ..tools.draft import prepare_draft, revise_text
-from ..tools.retrieval import NO_EVIDENCE, SEARCH_UNAVAILABLE, retrieval, search_result
+from ..db import Forbidden, NotFound, teaching_pairs
+from ..model import AgentRequest, ConversationResponse, Draft
+from ..tools.draft import revise_text
+from ..tools.retrieval import NO_EVIDENCE, SEARCH_UNAVAILABLE, search_result, source_excerpt
 from .conversation_tools import create_conversation_tools
 from .dialogue import deadline_from, scope_matches, scope_of
 from .gateway import ModelOutputError, message_text
-from .intent import choose_action, load_examples
+from .intent import choose_action, load_examples, route_turn, workflow_for
 from .prompts import conversation_prompt
 from .state import ConversationState, TurnContext
+from .tool_registry import ToolRegistry, valid_arguments
+from .workflows import prepare_preview
 
 REQUEST = TypeAdapter(AgentRequest)
 MAX_TOOL_ROUNDS = 4
 MAX_HISTORY_TURNS = 2
 MAX_PARALLEL_CALLS = 5
+MAX_REPAIRS = 1
 CITATION = re.compile(r"\[\[source:([^\]\r\n]*)\]\]")
 
 
@@ -64,7 +67,7 @@ def turn_messages(messages):
     return messages[start:]
 
 
-def completed_history(messages):
+def completed_history(messages, *, without_tools=False):
     turns = []
     for message in messages:
         if isinstance(message, HumanMessage):
@@ -72,6 +75,8 @@ def completed_history(messages):
         if turns:
             turns[-1].append(message)
     completed = [turn for turn in turns if isinstance(turn[-1], AIMessage) and not turn[-1].tool_calls]
+    if without_tools:
+        completed = [turn for turn in completed if not any(isinstance(message, ToolMessage) for message in turn)]
     return [message for turn in completed[-MAX_HISTORY_TURNS:] for message in turn]
 
 
@@ -81,21 +86,15 @@ def tool_data(message):
     return json.loads(message.content)
 
 
-def prompt_source(source, limit):
-    data = dict(source)
-    body = data.pop("fragment", None) or data["body"]
-    return {**data, "body": body[:limit], "truncated": len(body) > limit}
-
-
 def prompt_message(message):
-    if not isinstance(message, ToolMessage) or message.name not in {"search_course", "get_source"}:
+    if not isinstance(message, ToolMessage) or message.name not in {"search_course", "get_source", "get_assignment"}:
         return message
     data = tool_data(message)
     if sources := data.get("sources"):
         excerpt_limit = min(2_400, 5_000 // len(sources))
-        data["sources"] = [prompt_source(source, excerpt_limit) for source in sources]
+        data["sources"] = [source_excerpt(source, excerpt_limit) for source in sources]
     elif source := data.get("source"):
-        data["source"] = prompt_source(source, 2_400)
+        data["source"] = source_excerpt(source, 2_400)
     else:
         return message
     return message.model_copy(update={"content": json.dumps(data, ensure_ascii=False)})
@@ -138,6 +137,7 @@ def context_for(context, pair):
 
 def create_conversation_graph(db, model, tools, checkpointer):
     conversation_tools = create_conversation_tools(db)
+    registry = ToolRegistry(conversation_tools)
 
     def resolve_context(state: ConversationState, runtime: Runtime[TurnContext]):
         ctx = runtime.context
@@ -148,15 +148,16 @@ def create_conversation_graph(db, model, tools, checkpointer):
 
         pairs = teaching_pairs(db, ctx.teacher_id, include_other_pairs=True)
         allowed = [pair for pair in pairs if pair["allowed"]]
-        matched = scope_matches(text, pairs)
+        current_route = route_turn(text)
+        matched = scope_matches(text, pairs) if current_route != "direct_response" or ctx.turn.request else []
         if matched and not any(pair["allowed"] for pair in matched):
             raise Forbidden("Нет доступа к этой паре предмета и группы")
 
         active_draft_id = state.get("active_draft_id", ctx.initial_draft_id)
-        if active_draft_id and re.search(
-            r"срок|дедлайн|опубликуй|черновик|сократи|короче|переформулируй|перепиши|измени|открой|покажи",
-            text.casefold(),
-        ):
+        if active_draft_id and (current_route in {"draft_management", "publication"} or re.search(
+            r"(?:откуда|измени|перенеси|назначь|поставь|укажи|установи).*?(?:срок|дедлайн)|"
+            r"^(?:короче|(?:срок|дедлайн)\s+\d)\b", text.casefold(),
+        )):
             draft = approvals.get_preview(db, ctx.teacher_id, active_draft_id)
             same_scope = not matched or draft["scope"] in [scope_of(pair) for pair in matched]
             plan = draft_plan(text, draft, ctx.clock) if same_scope else None
@@ -185,6 +186,13 @@ def create_conversation_graph(db, model, tools, checkpointer):
         scopes = [scope_of(pair) for pair in allowed]
         same_access = scopes == state.get("accessible_scopes")
         history = completed_history(state.get("messages", [])) if same_access else []
+        instructions = text
+        if history and matched_reply and message_text_or_empty(history[-1]).endswith("?"):
+            if not any(pair["allowed"] for pair in matched_reply):
+                raise Forbidden("Нет доступа к этой паре предмета и группы")
+            matched = matched_reply
+            previous = turn_messages(history)[0].content
+            instructions = f"{previous}\n\nУточнение преподавателя: {text}"
         context = state.get("last_study_context", {}) if same_access else {}
         remembered = context.get("scope", state.get("active_scope"))
         selected = matched[0] if len(matched) == 1 else next(
@@ -192,16 +200,25 @@ def create_conversation_graph(db, model, tools, checkpointer):
         )
         context = context_for(context, selected) if selected else {}
         used_context = bool(history and (matched_reply or (context and not matched)))
-        instructions = text
-        if history and matched_reply and message_text_or_empty(history[-1]).endswith("?"):
-            previous = turn_messages(history)[0].content
-            instructions = f"{previous}\n\nУточнение преподавателя: {text}"
         return {
             "plan": {}, "allowed_pairs": allowed, "study_context": context, "accessible_scopes": scopes,
             "mentioned_scopes": [scope_of(pair) for pair in matched if pair["allowed"]],
             "used_context": used_context, "draft_instructions": instructions, "tool_rounds": 0,
+            "repair_attempts": 0, "validation_error": None, "failed_response": False,
             "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history, HumanMessage(content=text)],
         }
+
+    def route_intent(state: ConversationState, runtime: Runtime[TurnContext]):
+        plan = state["plan"]
+        route = route_turn(runtime.context.turn.text if plan else state["draft_instructions"])
+        action = plan.get("action")
+        if action == "draft" and plan.get("used_context") and route != "publication":
+            route = "draft_management"
+        elif action == "draft" and route not in {"presentation", "publication", "draft_management"}:
+            route = "lesson_preparation"
+        elif action in {"schedule", "retrieval", "review"}:
+            route = {"schedule": "schedule", "retrieval": "information", "review": "submission_review"}[action]
+        return {"route": route}
 
     def execute_turn(state: ConversationState, runtime: Runtime[TurnContext]):
         plan = state["plan"]
@@ -236,16 +253,68 @@ def create_conversation_graph(db, model, tools, checkpointer):
             response["result"] = result
         return {**update, "response": response}
 
+    def available_tools(state: ConversationState):
+        return registry.for_route(state["route"]) if state["tool_rounds"] < MAX_TOOL_ROUNDS else []
+
     def call_model(state: ConversationState, runtime: Runtime[TurnContext], config: RunnableConfig):
-        prompt = conversation_prompt(runtime.context.clock, state["study_context"])
-        messages = [SystemMessage(content=prompt), *(prompt_message(message) for message in state["messages"])]
-        tools_available = state["tool_rounds"] < MAX_TOOL_ROUNDS
-        response = model().converse(messages, conversation_tools if tools_available else [], config)
-        if response.invalid_tool_calls or len(response.tool_calls) > MAX_PARALLEL_CALLS:
-            raise ModelOutputError("Модель вернула некорректные вызовы инструментов")
-        if not tools_available and response.tool_calls:
-            raise ModelOutputError("Модель исчерпала число вызовов инструментов")
-        return {"messages": [response]}
+        route = state["route"]
+        tools_for_turn = available_tools(state)
+        context = {} if route == "direct_response" else state["study_context"]
+        prompt = conversation_prompt(runtime.context.clock, context, route)
+        if state["tool_rounds"] >= MAX_TOOL_ROUNDS:
+            prompt += "\nОтветь по имеющимся результатам. Новые вызовы инструментов недоступны."
+        if error := state.get("validation_error"):
+            prompt += f"\nИсправь предыдущий ответ. {error}"
+        history = state["messages"]
+        if route == "direct_response":
+            latest = turn_messages(history)
+            history = [*completed_history(history[:-len(latest)], without_tools=True), *latest]
+        elif route not in {"information", "lesson_preparation", "presentation"}:
+            history = turn_messages(history)
+        messages = [SystemMessage(content=prompt), *(prompt_message(message) for message in history)]
+        return {"candidate": model().converse(messages, tools_for_turn, config)}
+
+    def validate_model(state: ConversationState):
+        response = state["candidate"]
+        calls = response.tool_calls
+        available = {tool.name: tool for tool in available_tools(state)}
+        if response.invalid_tool_calls or len(calls) > MAX_PARALLEL_CALLS:
+            return {"validation_error": "Соблюдай схему аргументов и ограничение на число вызовов."}
+        if calls:
+            ids = {call.get("id") for call in calls}
+            if None in ids or "" in ids or len(ids) != len(calls):
+                return {"validation_error": "У каждого вызова должен быть собственный идентификатор."}
+            for call in calls:
+                tool = available.get(call["name"])
+                if not tool or not valid_arguments(tool, call["args"]):
+                    return {"validation_error": "Используй только доступные на этом шаге инструменты и их схему аргументов."}
+        else:
+            answer = message_text_or_empty(response)
+            if not answer:
+                return {"validation_error": "Верни содержательный ответ или короткое уточнение."}
+            outputs = [tool_data(message) for message in turn_messages(state["messages"])
+                       if isinstance(message, ToolMessage)]
+            trusted = any(output.get("status") in {"ok", "clarify", "no_evidence", "unavailable", "not_found"}
+                          for output in outputs)
+            if not trusted and not answer.endswith("?") and registry.for_route(state["route"]):
+                return {"validation_error": "Запроси сведения через нужный инструмент или задай уточняющий вопрос."}
+            if references := CITATION.findall(answer):
+                sources = turn_sources(outputs, state["study_context"].get("scope"))["sources"]
+                ids = {source["citation_id"] for source in sources}
+                if any(reference.strip() not in ids for reference in references):
+                    return {"validation_error": "Используй только citation_id из инструментов текущей реплики."}
+        return {"messages": [response], "validation_error": None}
+
+    def after_validation(state: ConversationState):
+        if state["validation_error"]:
+            return "repair" if state["repair_attempts"] < MAX_REPAIRS else "fallback"
+        return "tools" if state["candidate"].tool_calls else "finalize"
+
+    def repair(state: ConversationState):
+        return {"repair_attempts": state["repair_attempts"] + 1}
+
+    def fallback(state: ConversationState):
+        return {"failed_response": True, "messages": [AIMessage(content="Уточните запрос или выберите действие в интерфейсе?")]}
 
     def update_context(state: ConversationState):
         context = state["study_context"]
@@ -288,26 +357,32 @@ def create_conversation_graph(db, model, tools, checkpointer):
         if state["used_context"]:
             response["used_context"] = True
 
-        drafts = [output for output in successful if "request" in output]
+        if state["route"] == "information":
+            searches = [output for output in outputs if "query" in output and output.get("status") in {"ok", "no_evidence"}]
+            if searches:
+                latest = next((output for output in reversed(searches) if output["status"] == "ok"), searches[-1])
+                update["last_retrieval"] = {"action": "retrieval", **{key: latest[key] for key in ("query", "kind", "limit")}}
+
+        drafts = [] if state["failed_response"] else [output for output in successful if "request" in output]
         if len(drafts) > 1:
             response["question"] = "Какой черновик подготовить первым?"
         elif drafts:
             request = Draft.model_validate(drafts[0]["request"])
-            teacher_id = runtime.context.teacher_id
-            lesson_id = drafts[0].get("lesson_id")
-            schedule_outputs = [
-                tool_data(message) for message in state["messages"]
-                if isinstance(message, ToolMessage) and message.name == "get_schedule"
-            ] if lesson_id else []
-            searches = [output for output in outputs if output.get("status") in {"ok", "no_evidence"}]
-            evidence, question = draft_evidence(db, teacher_id, request, lesson_id, searches, schedule_outputs)
-            if question:
-                response["question"] = question
+            scope = request.scope.model_dump()
+            sources = turn_sources(outputs, scope)["sources"]
+            searched = any(output.get("scope") == scope and output.get("status") == "no_evidence"
+                           for output in outputs)
+            try:
+                result = prepare_preview(
+                    db, runtime.context.teacher_id, request, model,
+                    sources=sources if sources or searched else None, lesson_outline=state["route"] != "presentation",
+                    repair_output=state["repair_attempts"] < MAX_REPAIRS,
+                )
+            except NotFound:
+                response["question"] = "Для какого занятия подготовить план? Укажите группу, дату или тему."
+            except ModelOutputError:
+                response["answer"] = "Не удалось подготовить черновик. Попробуйте уточнить тему или формат."
             else:
-                with db.connect() as connection:
-                    require_scope(connection, teacher_id, request.scope)
-                payload = prepare_draft(request, model, evidence=evidence)
-                result = approvals.create_preview(db, teacher_id, request.scope, "draft", payload)
                 response.update(action="draft", result=result, answer="Черновик готов к просмотру.")
                 update["active_draft_id"] = result["approval_id"]
                 update["active_scope"] = scope_of(result["scope"])
@@ -322,18 +397,21 @@ def create_conversation_graph(db, model, tools, checkpointer):
                 if output.get("status") == "ok" and "lessons" in output:
                     response.update(action="schedule", result={"lessons": output["lessons"]})
                     break
+                if output.get("status") == "ok" and "courses" in output:
+                    response.update(action="courses", result={"courses": output["courses"]})
             if response["action"] != "retrieval" and CITATION.search(answer):
                 answer = ""
             if answer.endswith("?"):
                 response["question"] = answer
             elif question := next((output["question"] for output in reversed(outputs) if "question" in output), None):
                 response["question"] = question
-            elif "result" not in response and any(output.get("status") == "not_found" for output in outputs):
-                response["answer"] = "Источник не найден"
+            elif "result" not in response and (missing := next((output["error"] for output in reversed(outputs)
+                                                                 if output.get("status") == "not_found"), None)):
+                response["answer"] = missing
             elif answer:
                 response["answer"] = answer
-                if response["action"] == "clarify" and any("courses" in output for output in successful):
-                    response["action"] = "courses"
+                if state["route"] == "direct_response" and not state["failed_response"]:
+                    response["action"] = "chat"
             elif "result" not in response:
                 response["question"] = "Уточните, что нужно сделать и для какого предмета или группы?"
         display_text = response.get("question") or response.get("answer")
@@ -341,23 +419,46 @@ def create_conversation_graph(db, model, tools, checkpointer):
             update["messages"] = [messages[-1].model_copy(update={"content": display_text})]
         return {**update, "response": response}
 
+    def workflow_entry(state: ConversationState):
+        if state["route"] in {"schedule", "information"}:
+            return "information_workflow"
+        if state["route"] in {"lesson_preparation", "presentation"}:
+            return "preparation_workflow"
+        return "direct_response"
+
+    def respond(state: ConversationState):
+        response = ConversationResponse.model_validate({**state["response"], "workflow": workflow_for(state["route"])})
+        return {"response": response.model_dump(mode="json", exclude_unset=True)}
+
     graph = StateGraph(ConversationState, context_schema=TurnContext)
     graph.add_node("resolve_context", resolve_context)
+    graph.add_node("route_intent", route_intent)
     graph.add_node("execute_turn", execute_turn)
-    graph.add_node("call_model", call_model)
+    graph.add_node("validate_model", validate_model)
+    graph.add_node("repair", repair)
+    graph.add_node("fallback", fallback)
     graph.add_node("tools", ToolNode(conversation_tools))
     graph.add_node("update_context", update_context)
     graph.add_node("finalize", finalize)
+    graph.add_node("respond", respond)
+    workflow_nodes = ["information_workflow", "preparation_workflow", "direct_response"]
+    for node in workflow_nodes:
+        graph.add_node(node, call_model)
+        graph.add_edge(node, "validate_model")
     graph.add_edge(START, "resolve_context")
+    graph.add_edge("resolve_context", "route_intent")
     graph.add_conditional_edges(
-        "resolve_context", lambda state: "execute_turn" if state["plan"] else "call_model",
-        ["execute_turn", "call_model"],
+        "route_intent", lambda state: "execute_turn" if state["plan"] else workflow_entry(state),
+        ["execute_turn", *workflow_nodes],
     )
-    graph.add_conditional_edges("call_model", tools_condition, {"tools": "tools", END: "finalize"})
+    graph.add_conditional_edges("validate_model", after_validation, ["tools", "repair", "fallback", "finalize"])
     graph.add_edge("tools", "update_context")
-    graph.add_edge("update_context", "call_model")
-    graph.add_edge("execute_turn", END)
-    graph.add_edge("finalize", END)
+    graph.add_conditional_edges("update_context", workflow_entry, workflow_nodes)
+    graph.add_conditional_edges("repair", workflow_entry, workflow_nodes)
+    graph.add_edge("fallback", "finalize")
+    graph.add_edge("execute_turn", "respond")
+    graph.add_edge("finalize", "respond")
+    graph.add_edge("respond", END)
     return graph.compile(checkpointer=checkpointer, name="ConversationGraph")
 
 
@@ -366,27 +467,3 @@ def message_text_or_empty(message):
         return message_text(message.content)
     except ModelOutputError:
         return ""
-
-
-def draft_evidence(db, teacher_id, request, lesson_id, outputs, schedule_outputs):
-    sources = {}
-    searched = False
-    target = request.scope.model_dump()
-    for output in outputs:
-        if output.get("scope") == target:
-            if "sources" in output:
-                searched = True
-                sources.update((source["id"], source) for source in output["sources"])
-            if source := output.get("source"):
-                sources[source["id"]] = source
-    lesson = next((
-        candidate for output in reversed(schedule_outputs) for candidate in output.get("lessons", [])
-        if candidate["id"] == lesson_id and scope_of(candidate) == target
-    ), None)
-    if lesson_id and not lesson:
-        return {}, "Для какого занятия подготовить план? Укажите группу, дату или тему."
-    if lesson and not searched:
-        search = Retrieval(action="retrieval", scope=request.scope, query=lesson["title"][:200])
-        found = retrieval(db, teacher_id, search, include_rubric=True)["sources"]
-        sources.update((source["id"], source) for source in found)
-    return {"lesson": lesson, "sources": list(sources.values())}, None

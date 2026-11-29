@@ -84,6 +84,10 @@ export function formatPayload(
       sources: payload.sources,
     };
   }
+  if ("courses" in payload) {
+    return { text: payload.courses.map(course => `${course.name} · ${course.groups.map(group => group.name).join(", ")}`).join("\n\n")
+      || "У вас пока нет доступных дисциплин." };
+  }
   if (!("preview" in payload)) throw new Error("Ответ агента содержит неполные данные занятия.");
   const artifact = toArtifact(payload, action === "presentation" ? "presentation" : undefined);
   const text = artifact.kind === "presentation"
@@ -149,6 +153,7 @@ export async function sendToAgent(
         : "Составь формулировку задания и ожидаемый формат сдачи.";
     request = {
       action: "draft", scope: scopeOf(scope), kind: action === "assignment" ? "assignment" : "lecture",
+      lesson_id: action === "prepare" ? lesson?.id : undefined,
       title: (lesson ? `${actions[action]} · ${lesson.title}` : text).slice(0, 200),
       instructions: [fullText, guidance].join("\n\n"),
     };

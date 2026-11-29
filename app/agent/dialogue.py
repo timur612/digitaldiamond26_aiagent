@@ -22,7 +22,7 @@ def scope_of(pair):
 def scope_matches(text, pairs, *, short_reply=False):
     normalized = normalize(text).rstrip("?.! ")
     if short_reply:
-        normalized = re.sub(r"^(?:а\s+|имею в виду\s+)?(?:(?:у|по|для)\s+)?", "", normalized)
+        normalized = re.sub(r"^(?:нет[, ]+)?(?:(?:а|это|имею в виду)\s+)?(?:(?:у|по|для)\s+)?", "", normalized)
     by_course = []
     by_group = []
     for pair in pairs:

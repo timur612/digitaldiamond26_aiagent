@@ -9,7 +9,7 @@ from psycopg import Error as PostgresError
 from ..db import Database, NotFound
 from ..model import Draft, Identifier, Retrieval, Scope, Title
 from ..tools.retrieval import retrieval, search_result, source_by_id
-from ..tools.schedule import list_lessons
+from ..tools.schedule import get_lesson as lesson_by_id, list_lessons, with_duration
 from .dialogue import deadline_from, normalize, scope_of
 from .state import TurnContext
 
@@ -49,6 +49,13 @@ def select_scope(runtime: ConversationRuntime, course_id: str, group: str | None
     return None, {"status": "error", "error": "Доступная пара курса и группы не найдена"}
 
 
+def context_scope(runtime: ConversationRuntime):
+    active = runtime.state.get("study_context", {}).get("scope")
+    if active is None and runtime.state["mentioned_scopes"]:
+        return None, scope_question(mentioned_pairs(runtime))
+    return Scope.model_validate(active) if active else None, None
+
+
 def create_conversation_tools(db: Database):
     @tool
     def get_schedule(
@@ -61,12 +68,19 @@ def create_conversation_tools(db: Database):
         period задаёт сегодня, завтра, текущую или следующую неделю, ближайшее занятие или все даты.
         on_date в формате YYYY-MM-DD имеет приоритет над period. group — название или ID группы.
         """
-        pairs = matching_pairs(runtime.state["allowed_pairs"], course_id, group)
+        mentioned = runtime.state["mentioned_scopes"]
+        pairs = matching_pairs(mentioned_pairs(runtime), course_id, group)
         groups = {pair["group_id"] for pair in pairs}
+        courses = {pair["course_id"] for pair in pairs}
         if group and len(groups) > 1:
             return {"status": "clarify", "question": "По какой дисциплине посмотреть расписание этой группы?"}
         if (group or course_id) and not pairs:
             return {"status": "error", "error": "Доступная пара курса и группы не найдена"}
+        if mentioned and len(groups) > 1 and len(courses) > 1:
+            return scope_question(pairs)
+        if mentioned:
+            course_id = next(iter(courses)) if len(courses) == 1 else course_id
+        group_id = next(iter(groups)) if (group or mentioned) and len(groups) == 1 else None
         clock = runtime.context.clock
         today = clock.date()
         start = end = after = None
@@ -85,13 +99,10 @@ def create_conversation_tools(db: Database):
             after, limit = clock, 1
         lessons = list_lessons(
             db, runtime.context.teacher_id, start=start, end=end, after=after, limit=limit,
-            course_id=course_id, group_id=next(iter(groups)) if group else None,
+            course_id=course_id, group_id=group_id,
         )
-        for lesson in lessons:
-            start_hour, start_minute = map(int, lesson["start_time"].split(":")[:2])
-            end_hour, end_minute = map(int, lesson["end_time"].split(":")[:2])
-            lesson["duration"] = ((end_hour - start_hour) * 60 + end_minute - start_minute) % 1440
-        return {"status": "ok", "timezone": "Asia/Yakutsk", "lessons": lessons[:SCHEDULE_LIMIT],
+        return {"status": "ok", "timezone": "Asia/Yakutsk",
+                "lessons": [with_duration(lesson) for lesson in lessons[:SCHEDULE_LIMIT]],
                 "has_more": len(lessons) > SCHEDULE_LIMIT}
 
     @tool
@@ -107,47 +118,68 @@ def create_conversation_tools(db: Database):
         return {"status": "ok", "courses": list(courses.values())}
 
     @tool
+    def get_lesson(runtime: ConversationRuntime, lesson_id: Identifier) -> dict:
+        """Открыть конкретное занятие по lesson_id из расписания. Возвращает тему, время и длительность."""
+        scope, error = context_scope(runtime)
+        if error:
+            return error
+        try:
+            lesson = lesson_by_id(db, runtime.context.teacher_id, lesson_id, scope=scope)
+        except NotFound:
+            return {"status": "not_found", "error": "Занятие не найдено"}
+        return {"status": "ok", "lessons": [lesson], "scope": scope_of(lesson)}
+
+    @tool
     def search_course(
         runtime: ConversationRuntime, course_id: Identifier, query: Title, top_k: int = 5,
-        group: Identifier | None = None,
+        group: Identifier | None = None, kind: Literal["lecture", "assignment"] | None = None,
     ) -> dict:
         """Поиск требований, критериев, дедлайнов и учебных материалов внутри курса.
 
         Укажи course_id из get_courses или get_schedule, ключевые слова или название материала в query.
-        Если в курсе несколько групп, укажи нужную группу. Поиск возвращает лекции и задания.
+        Если в курсе несколько групп, укажи нужную группу. kind ограничивает поиск лекциями или заданиями.
         """
         scope, error = select_scope(runtime, course_id, group)
         if error:
             return error
-        request = Retrieval(action="retrieval", scope=scope, query=query, limit=max(1, min(top_k, 10)))
+        request = Retrieval(action="retrieval", scope=scope, query=query, kind=kind, limit=max(1, min(top_k, 10)))
         try:
             result = retrieval(db, runtime.context.teacher_id, request, include_rubric=True)
         except (PostgresError, SQLiteError):
             result = search_result([], unavailable=True)
-        return {"scope": scope, "query": query, **result}
+        return {"scope": scope, "query": query, "kind": kind, "limit": request.limit, **result}
 
-    @tool
-    def get_source(runtime: ConversationRuntime, source_id: Identifier) -> dict:
-        """Получить точный фрагмент учебного материала по citation_id из результатов поиска."""
-        active_scope = runtime.state.get("study_context", {}).get("scope")
-        if active_scope is None and runtime.state["mentioned_scopes"]:
-            return scope_question(mentioned_pairs(runtime))
-        scope = Scope.model_validate(active_scope) if active_scope else None
+    def open_source(runtime: ConversationRuntime, source_id: str, *, assignment: bool = False):
+        scope, error = context_scope(runtime)
+        if error:
+            return error
         try:
             source = source_by_id(db, runtime.context.teacher_id, source_id, scope=scope)
+            if assignment and source["kind"] != "assignment":
+                raise NotFound("Задание не найдено")
         except NotFound:
-            return {"status": "not_found", "error": "Источник не найден"}
+            return {"status": "not_found", "error": "Задание не найдено" if assignment else "Источник не найден"}
         except (PostgresError, SQLiteError):
             return search_result([], unavailable=True)
         result = {"status": "ok", "source": source}
-        if active_scope:
-            result["scope"] = active_scope
+        if scope:
+            result["scope"] = scope.model_dump()
         elif source["group_id"] is not None:
             result["scope"] = scope_of(source)
         return result
 
     @tool
-    def prepare_draft(
+    def get_source(runtime: ConversationRuntime, source_id: Identifier) -> dict:
+        """Получить точный фрагмент учебного материала по citation_id из результатов поиска."""
+        return open_source(runtime, source_id)
+
+    @tool
+    def get_assignment(runtime: ConversationRuntime, assignment_id: Identifier) -> dict:
+        """Открыть задание по ID задания из поиска и получить требования, критерии и срок сдачи."""
+        return open_source(runtime, assignment_id, assignment=True)
+
+    @tool
+    def save_draft(
         runtime: ConversationRuntime, course_id: Identifier, kind: Literal["lecture", "assignment", "announcement"],
         title: Title, group: Identifier | None = None, lesson_id: Identifier | None = None,
     ) -> dict:
@@ -163,8 +195,10 @@ def create_conversation_tools(db: Database):
         instructions = runtime.state["draft_instructions"]
         request = Draft(
             action="draft", scope=scope, kind=kind, title=title, instructions=instructions,
+            lesson_id=lesson_id,
             due_at=deadline_from(instructions, ctx.clock) if kind == "assignment" else None,
         )
-        return {"status": "ok", "scope": scope, "request": request.model_dump(mode="json"), "lesson_id": lesson_id}
+        return {"status": "ok", "scope": scope, "request": request.model_dump(mode="json")}
 
-    return [get_schedule, get_courses, search_course, get_source, prepare_draft]
+    prepare_draft = save_draft.model_copy(update={"name": "prepare_draft"})
+    return [get_schedule, get_courses, get_lesson, search_course, get_source, get_assignment, save_draft, prepare_draft]

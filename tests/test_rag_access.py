@@ -13,6 +13,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.errors import OperationalError
 
 from app.api.http import create_app
+from app.agent.gateway import ModelOutputError
 from app.auth import hash_password
 from app.db import Database
 from app.model import Scope
@@ -26,14 +27,19 @@ from data.structure import Fragment
 
 class ScriptedModel:
     def converse(self, messages, tools, config):
+        self.tool_sets.append({tool.name for tool in tools})
         if isinstance(messages[-1], HumanMessage):
             self.history = [json.loads(message.content) for message in messages if isinstance(message, ToolMessage)]
-            self.pending = iter(self.calls)
         if call := next(self.pending, None):
             name, args = call
             return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": uuid4().hex}])
-        result = json.loads(messages[-1].content)
+        result = json.loads(messages[-1].content) if isinstance(messages[-1], ToolMessage) else {}
         return AIMessage(content=self.answer or result.get("question", result.get("error", "Материалы найдены.")))
+
+    def generate_structured(self, schema, instructions, data, **kwargs):
+        self.draft_data = json.loads(data)
+        return schema(goals="Учебная цель.", opening="Введение.", explanation="Объяснение.", practice="Упражнение.",
+                      summary="Итоги.", homework="Самостоятельная практика.")
 
 
 class RagAccessTests(unittest.TestCase):
@@ -72,6 +78,11 @@ class RagAccessTests(unittest.TestCase):
             grant_course(connection, cls.boris, "db", "g2", "ГР-2")
             connection.execute("INSERT INTO courses VALUES ('algo', 'Алгоритмы')")
             grant_course(connection, cls.alina, "algo", "g1", "ГР-1")
+            connection.execute(
+                """INSERT INTO lessons VALUES
+                   ('lesson-one', 'db', 'g1', '2026-11-29', '09:00', '10:30', 'scopeprobe', 'practice', 'А-101'),
+                   ('lesson-two', 'db', 'g2', '2026-11-29', '11:00', '12:30', 'scopeprobe', 'practice', 'А-103')"""
+            )
             for doc_id, course_id, group_id in (("p1", "db", "g1"), ("p2", "db", "g2"), ("p3", "algo", "g1")):
                 index_document(connection, doc_id, course_id, group_id, "assignment", "scopeprobe",
                                f"Задание {doc_id}.", '{"Решение": 2}', None)
@@ -106,7 +117,8 @@ class RagAccessTests(unittest.TestCase):
         return self.scripted_turn(headers, thread_id, [(name, args)], text=text)
 
     def scripted_turn(self, headers, thread_id, calls, *, text="Поиск материалов", answer=None):
-        self.model.calls, self.model.answer = calls, answer
+        self.model.pending, self.model.answer = iter(calls), answer
+        self.model.tool_sets = []
         return self.client.post(f"/conversations/{thread_id}/turns", headers=headers, json={"text": text})
 
     def test_action_search_filters_scope_and_requires_grant(self):
@@ -249,3 +261,120 @@ class RagAccessTests(unittest.TestCase):
         old = self.client.get(f"/sources/{before['citation_id']}", headers=headers).raise_for_status().json()
         self.assertEqual(old["document_version"], 1)
         self.assertIn("Исходная формулировка.", old["body"])
+
+    def test_schedule_repairs_tool_choice_without_search(self):
+        headers = self.alina_headers
+        calls = [
+            ("search_course", {"course_id": "db", "group": "g1", "query": "scopeprobe"}),
+            ("get_schedule", {"on_date": "2026-11-29"}),
+        ]
+        with patch("data.rag.search", side_effect=AssertionError("Schedule must bypass RAG")):
+            response = self.scripted_turn(headers, self.thread(headers), calls, text="Покажи расписание ГР-1.",
+                                          answer="Занятие найдено.").raise_for_status().json()
+        self.assertEqual(response["workflow"], "information")
+        self.assertEqual(response["action"], "schedule")
+        self.assertEqual([row["id"] for row in response["result"]["lessons"]], ["lesson-one"])
+        self.assertEqual(len(self.model.tool_sets), 3)
+        self.assertTrue(all("search_course" not in available for available in self.model.tool_sets))
+
+        unverified = self.scripted_turn(headers, self.thread(headers), [], text="Что у меня завтра?",
+                                        answer="Пара в 06:00.").raise_for_status().json()
+        self.assertNotIn("06:00", unverified.get("answer", ""))
+        self.assertIn("question", unverified)
+        self.assertEqual(len(self.model.tool_sets), 2)
+
+    def test_chat_has_no_tools_and_falls_back_after_one_repair(self):
+        headers = self.alina_headers
+        response = self.scripted_turn(headers, self.thread(headers), [], text="Привет!", answer="Здравствуйте!")
+        self.assertEqual(response.raise_for_status().json(), {
+            "workflow": "direct_response", "action": "chat", "answer": "Здравствуйте!",
+        })
+        self.assertEqual(self.model.tool_sets, [set()])
+
+        call = ("get_schedule", {"period": "today"})
+        with patch("app.agent.conversation_tools.list_lessons", side_effect=AssertionError("Chat must not read lessons")):
+            response = self.scripted_turn(headers, self.thread(headers), [call, call, call], text="Привет!")
+        body = response.raise_for_status().json()
+        self.assertEqual(body["action"], "clarify")
+        self.assertIn("question", body)
+        self.assertEqual(self.model.tool_sets, [set(), set()])
+
+    def test_information_opens_a_lesson_and_assignment(self):
+        headers = self.alina_headers
+        lesson = self.turn(headers, self.thread(headers), "get_lesson", text="Открой занятие lesson-one.",
+                           lesson_id="lesson-one").raise_for_status().json()
+        self.assertEqual(lesson["result"]["lessons"][0]["duration"], 90)
+        assignment = self.turn(headers, self.thread(headers), "get_assignment", text="Открой задание p1.",
+                               assignment_id="p1").raise_for_status().json()
+        source = assignment["result"]["sources"][0]
+        self.assertEqual(source["id"], "p1")
+        self.assertEqual(json.loads(source["rubric"]), {"Решение": 2})
+        courses = self.turn(headers, self.thread(headers), "get_courses", text="Какие у меня курсы?")
+        self.assertCountEqual([row["id"] for row in courses.raise_for_status().json()["result"]["courses"]], ["algo", "db"])
+
+    def test_scope_only_reply_resumes_the_search_for_the_chosen_group(self):
+        headers = self.alina_headers
+        thread = self.thread(headers)
+        args = {"course_id": "db", "query": "scopeprobe"}
+        response = self.turn(headers, thread, "search_course", **args).raise_for_status().json()
+        self.assertIn("question", response)
+        response = self.turn(headers, thread, "search_course", text="ГР-2", **args).raise_for_status().json()
+        self.assertEqual(response["workflow"], "information")
+        self.assertTrue(response["used_context"])
+        self.assertCountEqual([row["id"] for row in response["result"]["sources"]], [self.shared_id, "p2"])
+
+    def assert_lesson_preview(self, preview):
+        data = self.model.draft_data
+        self.assertEqual(data["lesson"]["id"], "lesson-one")
+        self.assertCountEqual([row["id"] for row in data["sources"]], [self.shared_id, "p1"])
+        lesson_body = preview["preview"]["body"]
+        self.assertIn("Учебные цели", lesson_body)
+        self.assertIn("Домашнее задание", lesson_body)
+        self.assertIn(self.shared_id, lesson_body)
+        self.assertEqual(preview["status"], "pending")
+        with self.db.connect() as connection:
+            sources = connection.execute(
+                "SELECT chunk_id FROM draft_sources WHERE draft_version_id = %s", (preview["approval_id"],),
+            ).fetchall()
+        self.assertCountEqual([row["chunk_id"] for row in sources], [row["chunk_id"] for row in data["sources"]])
+
+    def test_preparation_uses_scoped_sources_and_persists_the_preview_for_both_endpoints(self):
+        headers = self.alina_headers
+        scope = {"course_id": "db", "group_id": "g1"}
+        typed = {"action": "draft", "scope": scope, "kind": "lecture", "title": "Мой конспект",
+                 "instructions": "Подготовь план занятия", "lesson_id": "lesson-one"}
+        generate = self.model.generate_structured
+        attempts = 0
+
+        def fail_once(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise ModelOutputError("Invalid outline")
+            return generate(*args, **kwargs)
+
+        with patch.object(self.model, "generate_structured", side_effect=fail_once):
+            response = self.client.post("/agent", headers=headers, json=typed)
+        self.assertEqual(attempts, 2)
+        self.assert_lesson_preview(response.raise_for_status().json())
+
+        calls = [("get_lesson", {"lesson_id": "lesson-one"}), ("save_draft", {
+            "course_id": "db", "group": "g1", "kind": "lecture", "title": "Мой конспект", "lesson_id": "lesson-one",
+        })]
+        response = self.scripted_turn(headers, self.thread(headers), calls, text="Подготовь занятие для ГР-1.",
+                                      answer="Готово.").raise_for_status().json()
+        self.assertEqual(response["workflow"], "lesson_preparation")
+        self.assert_lesson_preview(response["result"])
+        wrong_lesson = self.client.post("/agent", headers=headers, json={**typed, "lesson_id": "lesson-two"})
+        self.assertEqual(wrong_lesson.status_code, 404)
+
+    def test_failed_validation_does_not_save_a_draft(self):
+        headers = self.alina_headers
+        with self.db.connect() as connection:
+            before = connection.execute("SELECT count(*) AS n FROM drafts").fetchone()["n"]
+        calls = [("save_draft", {"course_id": "db", "group": "g1", "kind": "lecture", "title": "Конспект"})]
+        response = self.scripted_turn(headers, self.thread(headers), calls, text="Подготовь занятие.",
+                                      answer="Утверждение без источника. [[source:chunk-999999]]")
+        self.assertNotIn("result", response.raise_for_status().json())
+        with self.db.connect() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) AS n FROM drafts").fetchone()["n"], before)

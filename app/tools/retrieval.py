@@ -83,6 +83,12 @@ def search_result(sources: list[dict], *, unavailable: bool = False):
     return RetrievalResult(status="ok" if sources else empty_status, sources=sources).model_dump(exclude_unset=True)
 
 
+def source_excerpt(source: dict, limit: int):
+    data = dict(source)
+    body = data.pop("fragment", None) or data["body"]
+    return {**data, "body": body[:limit], "truncated": len(body) > limit}
+
+
 def source_by_id(db: Database, teacher_id: int, source_id: str, *, scope: Scope | None = None):
     with db.connect() as connection:
         if db.dsn:

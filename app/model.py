@@ -101,6 +101,7 @@ class Draft(Input):
     kind: Literal["lecture", "assignment", "announcement"]
     title: Title
     instructions: Text
+    lesson_id: Identifier | None = None
     due_at: datetime | None = None
     rubric: Rubric | None = None
     event_date: date | None = None
@@ -127,3 +128,21 @@ class ConversationStart(Input):
 class ConversationTurn(IntentRequest):
     request: AgentRequest | None = None
     intent_only: bool = False
+
+
+Workflow = Literal[
+    "information", "lesson_preparation", "presentation", "submission_review",
+    "draft_management", "publication", "analytics", "direct_response",
+]
+
+
+class ConversationResponse(Input):
+    action: Literal["schedule", "retrieval", "courses", "draft", "review", "clarify", "chat"]
+    workflow: Workflow
+    intent: str | None = None
+    answer: str | None = None
+    question: str | None = None
+    note: str | None = None
+    used_context: bool | None = None
+    request: AgentRequest | None = None
+    result: dict | None = None

@@ -1,14 +1,42 @@
 import json
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
 from pydantic import TypeAdapter
 
-from ..model import Input, Title
+from ..model import Input, Title, Workflow
 from .gateway import LLM, ModelError
 
 Action = Literal["schedule", "retrieval", "review", "draft", "clarify"]
+Route = Workflow | Literal["schedule"]
+
+ROUTE_PATTERNS: tuple[tuple[Route, str], ...] = (
+    ("analytics", r"агрегат|статистик|типичн\w* ошиб|част\w* ошиб|ошиб\w*.*(?:чаще|часто)"),
+    ("publication", r"опублик|публикаци|утверди|подтверди"),
+    ("presentation", r"презентаци|слайд|pptx"),
+    ("submission_review", r"(?:пров[её]р|оцен|выстав\w* балл)\w*.*(?:работ|сдач|студент|решен|ответ)"),
+    ("lesson_preparation", r"(?:подготов|состав|созда|сдела|напиш|сгенериру|придум|спланиру|разработ|сформиру)\w*.*"
+     r"(?:заняти|задани|домаш|практик|упражнени|урок|лекци|план|объявл|черновик|\bпар[ауые]\b)|"
+     r"план (?:заняти|урок|пары|практик)"),
+    ("draft_management", r"черновик|сократи|переформулируй|перепиши"),
+    ("information", r"материал|источник|задани|домаш|критери|дедлайн|что сда|срок|"
+     r"сдать|сдачи|в каком формате|формат (?:сдач|выполнени)|практик\w*\s+№?\s*\d+|поиск|chunk-\d+"),
+    ("schedule", r"расписани|аудитори|во сколько|ближайш|^(?:пары|занятия)\b|"
+     r"(?:пар|заняти|лекци)\w* (?:у |в |на |сегодня|завтра)|"
+     r"(?:какие|когда|где|сколько)\b.*(?:пар|заняти)|что у меня|что (?:было|будет|сегодня|завтра)"),
+    ("information", r"^открой\b|курс|дисциплин|заняти|лекци|(?:найди|поищи|пример) по "),
+)
+
+
+def route_turn(text: str) -> Route:
+    request = re.split(r"\n\n(?:Контекст:|Файл «)", text, maxsplit=1)[0].casefold()
+    return next((route for route, pattern in ROUTE_PATTERNS if re.search(pattern, request)), "direct_response")
+
+
+def workflow_for(route: Route) -> Workflow:
+    return "information" if route == "schedule" else route
 
 
 class Example(Input):

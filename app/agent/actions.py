@@ -6,11 +6,11 @@ from langgraph.graph import END, START, StateGraph
 from ..approvals import create_preview
 from ..db import Database, require_scope
 from ..model import AgentRequest, Draft, Retrieval, Review, Schedule
-from ..tools.draft import prepare_draft
 from ..tools.retrieval import retrieval
 from ..tools.review import prepare_review
 from ..tools.schedule import schedule
 from .gateway import LLM
+from .workflows import prepare_preview
 
 
 class AgentState(TypedDict):
@@ -44,13 +44,7 @@ def create_action_graph(db: Database, model: Callable[[], LLM] = LLM):
 
     def run_draft(state: AgentState):
         request = Draft.model_validate(state["request"])
-        evidence = None
-        if db.dsn and request.kind != "announcement":
-            query = f"{request.title} {request.instructions}"[:200]
-            search_request = Retrieval(action="retrieval", scope=request.scope, query=query, limit=5)
-            evidence = retrieval(db, state["teacher_id"], search_request)
-        payload = prepare_draft(request, model, evidence=evidence)
-        return {"result": create_preview(db, state["teacher_id"], request.scope, request.action, payload)}
+        return {"result": prepare_preview(db, state["teacher_id"], request, model)}
 
     graph = StateGraph(AgentState)
     graph.add_node("authorize", authorize)

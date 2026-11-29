@@ -11,7 +11,7 @@ export class ApiError extends Error {
 export type AgentRequest =
   | { action: "schedule"; start: string; end: string; scope?: Scope }
   | { action: "retrieval"; scope: Scope; query: string; kind?: Source["kind"]; limit?: number }
-  | { action: "draft"; scope: Scope; kind: "lecture" | "assignment"; title: string; instructions: string }
+  | { action: "draft"; scope: Scope; kind: "lecture" | "assignment"; title: string; instructions: string; lesson_id?: string }
   | { action: "review"; scope: Scope; assignment_id: string; submission_ref: string; submission: string };
 
 export interface Approval {
@@ -36,10 +36,13 @@ export interface RetrievalPayload {
   sources: Source[];
 }
 
-export type AgentPayload = { lessons: Lesson[] } | RetrievalPayload | Approval | LessonAnswer;
+export type AgentPayload = { lessons: Lesson[] }
+  | { courses: { id: string; name: string; groups: { id: string; name: string }[] }[] }
+  | RetrievalPayload | Approval | LessonAnswer;
 
 export interface ConversationResponse {
   action?: string;
+  workflow?: string;
   answer?: string;
   question?: string;
   note?: string;

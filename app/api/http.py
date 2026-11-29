@@ -24,7 +24,9 @@ from ..agent.intent import choose_action, load_examples
 from ..agent.state import TurnContext
 from ..conversations import conversation_turn, create_conversation
 from ..db import Conflict, Database, Forbidden, NotFound, teaching_pairs
-from ..model import AgentRequest, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision
+from ..model import (
+    AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision,
+)
 from ..tools.draft import revise_text
 from ..tools.retrieval import source_by_id
 
@@ -127,7 +129,7 @@ def create_app(
         approval_id = body.approval_id.hex if body and body.approval_id else None
         return {"thread_id": create_conversation(db, teacher["id"], approval_id)}
 
-    @app.post("/conversations/{thread_id}/turns")
+    @app.post("/conversations/{thread_id}/turns", response_model=ConversationResponse, response_model_exclude_unset=True)
     def send_turn(thread_id: UUID, body: ConversationTurn, teacher: dict = Depends(current_teacher)):
         with conversation_turn(db, teacher["id"], thread_id.hex) as initial_draft_id:
             config = agent_config() if agent_config else {}
