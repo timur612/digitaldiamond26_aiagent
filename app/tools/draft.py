@@ -85,7 +85,7 @@ def draft_body(model: LLM, data: dict, *, outline: bool, correction: str = ""):
 
 def prepare_draft(
     request: Draft, model: Callable[[], LLM], *, evidence: dict | None = None,
-    lesson_outline: bool = True, repair_output: bool = True,
+    repair_output: bool = True,
 ):
     data = {
         "title": request.title, "kind": request.kind, "instructions": request.instructions,
@@ -94,7 +94,7 @@ def prepare_draft(
     }
     lesson = data.get("lesson")
     data["plan_minutes"] = lesson["duration"] if lesson else request.plan_minutes
-    outline = bool(lesson_outline and request.kind == "lecture" and data["plan_minutes"])
+    outline = bool(request.kind == "lecture" and data["plan_minutes"])
     llm = model()
     try:
         content = draft_body(llm, data, outline=outline)

@@ -176,32 +176,24 @@ def require_editable(result: dict):
         raise Conflict("Изменять можно только открытый черновик")
 
 
-def revise(
-    db: Database, teacher_id: int, approval_id: str, *, edits: dict | None = None,
-    body: str | None = None, due_at: str | None = None,
-):
-    changes = dict(edits or {})
-    if body is not None:
-        changes["body"] = body
-    if due_at is not None:
-        changes["due_at"] = due_at
+def revise(db: Database, teacher_id: int, approval_id: str, *, edits: dict):
     with db.connect(write=True) as connection:
         row, scope = owned_approval(connection, teacher_id, approval_id, write=True)
         current = _view(row)
         require_editable(current)
         payload = current["preview"]
         kind = payload["kind"]
-        if changes.keys() & {"due_at", "rubric"} and kind != "assignment":
+        if edits.keys() & {"due_at", "rubric"} and kind != "assignment":
             raise Conflict("Срок сдачи и критерии относятся к заданию")
-        if "event_date" in changes and kind != "announcement":
+        if "event_date" in edits and kind != "announcement":
             raise Conflict("Дата события относится к объявлению")
-        if "lesson_plan" in changes and kind != "lecture" or "slides" in changes and kind != "presentation":
+        if ("lesson_plan" in edits and kind != "lecture") or ("slides" in edits and kind != "presentation"):
             raise Conflict("Содержимое не соответствует виду черновика")
-        if "body" in changes and (payload.get("lesson_plan") or payload.get("slides")):
+        if "body" in edits and (payload.get("lesson_plan") or payload.get("slides")):
             raise Conflict("Измените этапы занятия или слайды в редакторе")
-        if "due_at" in changes:
-            payload["deadline_origin"] = "teacher" if changes["due_at"] else None
-        payload.update(changes)
+        if "due_at" in edits:
+            payload["deadline_origin"] = "teacher" if edits["due_at"] else None
+        payload.update(edits)
         payload["body"] = draft_markdown(payload)
         if len(payload["body"]) > 16_000:
             raise Conflict("Черновик не может превышать 16000 символов")

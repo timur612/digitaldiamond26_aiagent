@@ -229,9 +229,9 @@ def create_conversation_graph(db, model, tools, checkpointer):
             approvals.require_editable(result)
             instructions = revision.get("instructions")
             edits = revise_content(result["preview"], instructions, model) if instructions else {}
-            result = approvals.revise(
-                db, teacher_id, result["approval_id"], edits=edits, due_at=revision.get("due_at"),
-            )
+            if "due_at" in revision:
+                edits["due_at"] = revision["due_at"]
+            result = approvals.revise(db, teacher_id, result["approval_id"], edits=edits)
         if payload := plan.get("request"):
             typed = REQUEST.validate_python(payload)
             result = tools.invoke({"request": typed, "teacher_id": teacher_id})["result"]
@@ -379,7 +379,7 @@ def create_conversation_graph(db, model, tools, checkpointer):
             try:
                 result = prepare_preview(
                     db, runtime.context.teacher_id, request, model,
-                    sources=sources if sources or searched else None, lesson_outline=state["route"] != "presentation",
+                    sources=sources if sources or searched else None,
                     repair_output=state["repair_attempts"] < MAX_REPAIRS,
                 )
             except NotFound:
