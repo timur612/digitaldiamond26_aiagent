@@ -1,13 +1,12 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Download, FilePenLine, LoaderCircle, Plus, Trash2 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api, errorText, type Approval, type DraftEdits, type ExportStatus } from "@/lib/api";
 import { TIME_ZONE } from "@/lib/dates";
-import type { Action, DraftKind, LessonStage, Slide, SourceLink, Teacher } from "@/lib/types";
-import { citationId, cn } from "@/lib/utils";
+import type { DraftKind, Lesson, LessonStage, Slide, SourceLink, Teacher } from "@/lib/types";
+import { citationId, cn, scopeOf } from "@/lib/utils";
 import { Markdown, SourceLinks, SourcePreview } from "./agent-results";
 import { Dialog, ErrorState, Select, Skeleton } from "./shared";
 
@@ -23,24 +22,32 @@ function dueInput(value?: string | null) {
   }).format(new Date(value)).replace(" ", "T");
 }
 
-export function LessonWorkspace({ teacher, launch }: { teacher: Teacher; launch: (action: Action) => void }) {
-  const router = useRouter();
-  const requested = useSearchParams().get("draft");
+export function LessonWorkspace({ teacher, lesson, kind, requested, open }: {
+  teacher: Teacher; lesson: Lesson; kind: Exclude<DraftKind, "announcement">;
+  requested: string | null; open: (id: string) => void;
+}) {
   const [list, setList] = useState<Approval[]>();
   const [listError, setListError] = useState("");
   const [revision, refresh] = useState(0);
+  const [instructions, setInstructions] = useState("");
+  const [pending, setPending] = useState(false);
+  const [operationError, setOperationError] = useState("");
+  const request = useRef<AbortController | null>(null);
   const [loaded, setLoaded] = useState<{ id: string; draft?: Approval; versions?: Approval[]; error?: string }>();
-  const id = requested ?? list?.[0]?.approval_id;
+  const drafts = list?.filter(item => item.preview.kind === kind && item.lesson_id === lesson.id);
+  const unlinked = list?.filter(item => item.preview.kind === kind && !item.lesson_id) ?? [];
+  const id = requested ?? drafts?.[0]?.approval_id;
   const current = loaded?.id === id ? loaded : undefined;
+  useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
     const controller = new AbortController();
-    api.drafts(controller.signal).then(
+    api.lessonDrafts(lesson.id, controller.signal).then(
       result => { if (!controller.signal.aborted) { setList(result.drafts); setListError(""); } },
       error => { if (!controller.signal.aborted) setListError(errorText(error)); },
     );
     return () => controller.abort();
-  }, [revision]);
+  }, [lesson.id, revision]);
 
   useEffect(() => {
     if (!id) return;
@@ -49,7 +56,9 @@ export function LessonWorkspace({ teacher, launch }: { teacher: Teacher; launch:
     async function load() {
       try {
         const draft = await api.draft(selected, controller.signal);
-        if (!draft.preview.draft_id) throw new Error("Черновик не найден");
+        if (!draft.preview.draft_id || draft.preview.kind !== kind
+          || draft.scope.course_id !== lesson.course_id || draft.scope.group_id !== lesson.group_id
+          || (draft.lesson_id && draft.lesson_id !== lesson.id)) throw new Error("Черновик не относится к выбранной паре и вкладке.");
         const history = await api.versions(draft.preview.draft_id, controller.signal);
         if (!controller.signal.aborted) setLoaded({ id: selected, draft, versions: history.drafts });
       } catch (error) {
@@ -58,39 +67,71 @@ export function LessonWorkspace({ teacher, launch }: { teacher: Teacher; launch:
     }
     void load();
     return () => controller.abort();
-  }, [id, revision]);
+  }, [id, kind, lesson.id, lesson.course_id, lesson.group_id, revision]);
 
-  function open(next: string) {
-    router.replace(`/drafts?draft=${encodeURIComponent(next)}`, { scroll: false });
+  function changed(result: Approval) {
+    setLoaded({ id: result.approval_id, draft: result, versions: current?.versions });
+    open(result.approval_id);
+    refresh(value => value + 1);
   }
 
-  return <div className="page-content lesson-workspace">
-    <header className="draft-page-header"><h1>Черновики</h1><div className="draft-actions">
-      <Button variant="outline" size="sm" onClick={() => launch("prepare")}>План занятия</Button>
-      <Button variant="outline" size="sm" onClick={() => launch("assignment")}>Задание</Button>
-      <Button variant="outline" size="sm" onClick={() => launch("presentation")}>Презентация</Button>
-      <Button variant="outline" size="sm" onClick={() => launch("announcement")}>Объявление</Button>
-    </div></header>
-    <div className="draft-layout">
+  async function generate(event: FormEvent) {
+    event.preventDefault();
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setOperationError("");
+    try {
+      const prompt = kind === "lecture" ? "Подготовь план занятия" : kind === "assignment" ? "Подготовь задание" : "Подготовь презентацию";
+      const draft = await api.generateDraft({
+        action: "draft", kind, scope: scopeOf(lesson), lesson_id: lesson.id,
+        title: `${kinds[kind]} · ${lesson.title}`.slice(0, 200),
+        instructions: [`${prompt} по теме «${lesson.title}».`, instructions.trim()].filter(Boolean).join("\n\n"),
+      }, controller.signal);
+      if (!controller.signal.aborted) { setInstructions(""); changed(draft); }
+    } catch (error) {
+      if (!controller.signal.aborted) setOperationError(errorText(error));
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  async function attach(draft: Approval) {
+    setPending(true);
+    setOperationError("");
+    try { changed(await api.attachDraft(lesson.id, draft.approval_id)); }
+    catch (error) { setOperationError(errorText(error)); }
+    finally { setPending(false); }
+  }
+
+  const selectedDraft = current?.draft;
+  return <section className="draft-layout">
       <aside className="draft-list" aria-label="Список черновиков">
+        <form className="lesson-draft-create" onSubmit={generate}>
+          <label>Пожелания к черновику<textarea maxLength={2000} rows={2} value={instructions} disabled={pending} onChange={event => setInstructions(event.target.value)} /></label>
+          <Button type="submit" size="sm" disabled={pending}>{pending ? <LoaderCircle size={16} className="spin" /> : <Plus size={16} />}Создать с ассистентом</Button>
+        </form>
+        {operationError && <ErrorState message={operationError} />}
         {listError && <ErrorState message={listError} retry={() => refresh(value => value + 1)} />}
         {!list && !listError && <Skeleton className="context-skeleton" />}
-        {list?.length === 0 && <p className="muted">Здесь появятся материалы, созданные с ассистентом.</p>}
-        {list?.map(item => <button className={cn("draft-list-item", item.preview.draft_id === current?.draft?.preview.draft_id && "active")}
+        {drafts?.length === 0 && <p className="muted">У этой пары пока нет черновиков на вкладке.</p>}
+        {drafts?.map(item => <button className={cn("draft-list-item", item.preview.draft_id === selectedDraft?.preview.draft_id && "active")}
           type="button" key={item.approval_id} onClick={() => open(item.approval_id)}>
           <FilePenLine size={17} /><span><strong>{item.preview.title}</strong><small>{kinds[item.preview.kind as DraftKind]} · {statuses[item.status]}</small></span>
         </button>)}
+        {unlinked.length > 0 && <details className="lesson-unlinked">
+          <summary>Черновики без пары</summary>
+          {unlinked.map(item => <button className="draft-list-item" type="button" key={item.approval_id} onClick={() => open(item.approval_id)}>{item.preview.title}</button>)}
+        </details>}
       </aside>
       {current?.error && <ErrorState message={current.error} retry={() => refresh(value => value + 1)} />}
       {id && !current && <Skeleton className="page-skeleton" />}
-      {current?.draft && <DraftEditor key={`${current.draft.approval_id}/${current.draft.status}`} draft={current.draft}
-        versions={current.versions ?? []} teacher={teacher} open={open} onChange={result => {
-          setLoaded({ id: result.approval_id, draft: result, versions: current.versions });
-          open(result.approval_id);
-          refresh(value => value + 1);
-        }} />}
-    </div>
-  </div>;
+      {selectedDraft && (selectedDraft.lesson_id ? <DraftEditor key={`${selectedDraft.approval_id}/${selectedDraft.status}`} draft={selectedDraft}
+        versions={current?.versions ?? []} teacher={teacher} open={open} onChange={changed} />
+        : <article className="draft-editor lesson-link-prompt"><h2>{selectedDraft.preview.title}</h2><Markdown>{selectedDraft.preview.body ?? ""}</Markdown>
+          <Button disabled={pending} onClick={() => attach(selectedDraft)}>Привязать к этой паре</Button>
+        </article>)}
+  </section>;
 }
 
 function BlockEditor<T extends Slide>({ items, label, add, onChange }: {
@@ -120,7 +161,7 @@ function BlockEditor<T extends Slide>({ items, label, add, onChange }: {
   </section>;
 }
 
-function DraftEditor({ draft, versions, teacher, open, onChange }: {
+export function DraftEditor({ draft, versions, teacher, open, onChange }: {
   draft: Approval; versions: Approval[]; teacher: Teacher; open: (id: string) => void; onChange: (result: Approval) => void;
 }) {
   const { preview, approval_id: id } = draft;

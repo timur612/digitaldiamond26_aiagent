@@ -8,7 +8,8 @@ from pydantic import Field, StringConstraints, TypeAdapter, ValidationError
 from .. import postgres
 from ..db import Conflict, Database, NotFound, require_scope
 from ..agent.gateway import LLM, ModelOutputError
-from ..model import Input, Review, Rubric
+from ..model import Input, Review, Rubric, Scope
+from .schedule import require_lesson_scope
 
 RubricJSON = TypeAdapter(Rubric)
 Feedback = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)]
@@ -29,12 +30,44 @@ SCORES_EXAMPLE = Scores(criteria=[
     Criterion(number=2, points=0, feedback="Сравнение отсутствует."),
 ])
 
+ASSIGNMENT_LESSON_JOIN = """
+    LEFT JOIN approvals p ON p.id = d.id AND p.action = 'draft'
+    LEFT JOIN draft_lessons link ON link.draft_id = coalesce(p.payload ->> 'draft_id', p.id)
+"""
+
+
+def lesson_assignments(db: Database, teacher_id: int, lesson_id: str, scope: Scope):
+    with db.connect() as connection:
+        require_scope(connection, teacher_id, scope)
+        require_lesson_scope(connection, lesson_id, scope)
+        due = "a.due_at" if db.dsn else "d.due_at"
+        assignments = "JOIN assignments a ON a.id = d.id" if db.dsn else ""
+        active = "AND d.archived_at IS NULL" if db.dsn else ""
+        rows = connection.execute(
+            f"""SELECT d.id, d.title, {due} AS due_at, link.lesson_id
+                FROM documents d {assignments} {ASSIGNMENT_LESSON_JOIN}
+                WHERE d.kind = 'assignment' AND d.course_id = :course_id AND d.group_id = :group_id
+                  {active} AND (link.lesson_id IS NULL OR link.lesson_id = :lesson_id)
+                ORDER BY link.lesson_id IS NULL, d.title, d.id""",
+            {"course_id": scope.course_id, "group_id": scope.group_id, "lesson_id": lesson_id},
+        ).fetchall()
+    return [dict(row) for row in rows]
+
 
 def prepare_review(db: Database, teacher_id: int, request: Review, model: Callable[[], LLM]):
     rubric_version = None
     with db.connect() as connection:
         require_scope(connection, teacher_id, request.scope)
         params = (request.assignment_id, request.scope.course_id, request.scope.group_id)
+        if request.lesson_id:
+            require_lesson_scope(connection, request.lesson_id, request.scope)
+            linked = connection.execute(
+                f"""SELECT link.lesson_id FROM documents d {ASSIGNMENT_LESSON_JOIN}
+                    WHERE d.id = ? AND d.course_id = ? AND d.group_id = ? AND d.kind = 'assignment'""",
+                params,
+            ).fetchone()
+            if linked and linked["lesson_id"] not in (None, request.lesson_id):
+                raise NotFound("Задание не найдено для этой пары")
         if db.dsn:
             assignment = connection.execute(
                 """SELECT d.title, v.body FROM documents d
@@ -100,6 +133,7 @@ def prepare_review(db: Database, teacher_id: int, request: Review, model: Callab
                 "assignment_id": request.assignment_id,
                 "assignment_title": assignment["title"],
                 "submission_ref": request.submission_ref,
+                **({"submission_name": request.submission_name} if request.submission_name else {}),
                 "criteria": {
                     name: {
                         "points": scores[number].points, "feedback": scores[number].feedback, "max_points": limit,

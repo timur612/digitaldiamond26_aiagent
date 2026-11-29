@@ -82,6 +82,8 @@ class Review(Input):
     assignment_id: Identifier
     submission_ref: Identifier
     submission: Text
+    lesson_id: Identifier | None = None
+    submission_name: Title | None = None
 
 
 DraftKind = Literal["lecture", "assignment", "announcement", "presentation"]

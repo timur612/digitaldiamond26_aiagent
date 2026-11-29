@@ -12,13 +12,14 @@ export type AgentRequest =
   | { action: "schedule"; start: string; end: string; scope?: Scope }
   | { action: "retrieval"; scope: Scope; query: string; kind?: Source["kind"]; limit?: number }
   | { action: "draft"; scope: Scope; kind: DraftKind; title: string; instructions: string; lesson_id?: string; event_date?: string; plan_minutes?: number }
-  | { action: "review"; scope: Scope; assignment_id: string; submission_ref: string; submission: string };
+  | { action: "review"; scope: Scope; assignment_id: string; submission_ref: string; submission: string; lesson_id?: string; submission_name?: string };
 
 export interface Approval {
   approval_id: string;
   action: "draft" | "review";
   status: Artifact["status"];
   scope: Scope;
+  lesson_id?: string;
   can_confirm: boolean;
   preview: {
     title?: string;
@@ -34,11 +35,15 @@ export interface Approval {
     sources?: SourceLink[];
     evidence_chunk_ids?: number[];
     assignment_title?: string;
+    submission_name?: string;
+    submission_ref?: string;
     points?: number;
     max_points?: number;
     criteria?: Artifact["criteria"];
   };
 }
+
+export interface LessonAssignment { id: string; title: string; due_at?: string | null; lesson_id?: string | null; }
 
 export type DraftEdits = Pick<Approval["preview"], "title" | "body" | "due_at" | "event_date" | "rubric" | "lesson_plan" | "slides">;
 export type ExportStatus = "idle" | "pending" | "running" | "succeeded" | "failed";
@@ -137,7 +142,14 @@ export const api = {
   decide: (id: string, confirm: boolean) =>
     request<Approval>(`/approvals/${id}/${confirm ? "confirm" : "cancel"}`, {}),
   draft: (id: string, signal?: AbortSignal) => request<Approval>(`/approvals/${id}`, undefined, signal),
-  drafts: (signal?: AbortSignal) => request<{ drafts: Approval[] }>("/drafts", undefined, signal),
+  courseLessons: (id: string, signal?: AbortSignal) => request<{ lessons: Lesson[] }>(`/courses/${encodeURIComponent(id)}/lessons`, undefined, signal),
+  lessonDrafts: (id: string, signal?: AbortSignal) => request<{ drafts: Approval[] }>(`/lessons/${encodeURIComponent(id)}/drafts`, undefined, signal),
+  lessonReviews: (id: string, signal?: AbortSignal) => request<{ assignments: LessonAssignment[]; reviews: Approval[] }>(`/lessons/${encodeURIComponent(id)}/reviews`, undefined, signal),
+  attachDraft: (lessonId: string, id: string) => request<Approval>(`/lessons/${encodeURIComponent(lessonId)}/drafts/${id}`, {}),
+  generateDraft: (payload: Extract<AgentRequest, { action: "draft" }>, signal?: AbortSignal) =>
+    request<Approval>("/agent", payload, signal),
+  reviewWork: (payload: Extract<AgentRequest, { action: "review" }>, signal?: AbortSignal) =>
+    request<Approval>("/agent", payload, signal),
   versions: (id: string, signal?: AbortSignal) => request<{ drafts: Approval[] }>(`/drafts/${id}/versions`, undefined, signal),
   revise: (id: string, edits: DraftEdits) => request<Approval>(`/approvals/${id}`, edits, undefined, undefined, "PATCH"),
   startExport: (id: string) => request<{ status: ExportStatus }>(`/approvals/${id}/export`, {}),

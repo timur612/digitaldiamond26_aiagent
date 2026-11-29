@@ -19,4 +19,4 @@ def prepare_preview(
         sources = retrieval(db, teacher_id, search, include_rubric=True)["sources"]
     evidence = {"lesson": lesson, "sources": [source_excerpt(source, 2_400) for source in sources[:5]]}
     payload = prepare_draft(request, model, evidence=evidence, lesson_outline=lesson_outline, repair_output=repair_output)
-    return create_preview(db, teacher_id, request.scope, "draft", payload)
+    return create_preview(db, teacher_id, request.scope, "draft", payload, lesson_id=request.lesson_id)

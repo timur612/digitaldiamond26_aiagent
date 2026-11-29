@@ -111,7 +111,7 @@ function download(artifact: Artifact) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function ArtifactCard({ artifact, onChange }: { artifact: Artifact; onChange: (artifact: Artifact) => void }) {
+export function ArtifactCard({ artifact, onChange }: { artifact: Artifact; onChange: (artifact: Artifact) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -139,7 +139,7 @@ function ArtifactCard({ artifact, onChange }: { artifact: Artifact; onChange: (a
       {Object.entries(artifact.criteria).map(([name, criterion]) => <div key={name}><span>{name}</span><strong>{criterion.points} / {criterion.max_points}</strong><p>{criterion.feedback}</p></div>)}
     </div>}
     {artifact.dueAt && <p className="muted">Срок сдачи — {formatDeadline(artifact.dueAt)}</p>}
-    {artifact.kind !== "review" && <Button asChild variant="outline" size="sm"><Link href={`/drafts?draft=${artifact.id}`}>Открыть в черновиках</Link></Button>}
+    {artifact.kind !== "review" && <Button asChild variant="outline" size="sm"><Link href={`/courses?draft=${artifact.id}`}>Открыть в дисциплине</Link></Button>}
     {artifact.status === "pending" && <div className="artifact-controls">
       <Button size="sm" disabled={busy || !artifact.canConfirm} onClick={() => decide(true)}>{busy && <LoaderCircle className="spin" size={15} />}{artifact.kind === "review" ? "Сохранить оценку" : "Подтвердить и сохранить"}</Button>
       <Button variant="outline" size="sm" disabled={busy} onClick={() => decide(false)}>Отменить черновик</Button>

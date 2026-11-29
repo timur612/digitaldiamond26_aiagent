@@ -232,6 +232,11 @@ CREATE TABLE IF NOT EXISTS publications (
     document_version_id bigint UNIQUE REFERENCES document_versions(id),
     published_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS draft_lessons (
+    draft_id text PRIMARY KEY REFERENCES approvals(id) ON DELETE CASCADE,
+    lesson_id text NOT NULL REFERENCES lessons(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS draft_lessons_lesson_idx ON draft_lessons(lesson_id);
 CREATE TABLE IF NOT EXISTS idempotency_records (
     operation text NOT NULL,
     key text NOT NULL,

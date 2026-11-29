@@ -40,7 +40,7 @@ def create_action_graph(db: Database, model: Callable[[], LLM] = LLM):
         teacher_id = state["teacher_id"]
         payload = prepare_review(db, teacher_id, request, model)
         return {"result": create_preview(db, teacher_id, request.scope, request.action, payload,
-                                         submission=request.submission)}
+                                         submission=request.submission, lesson_id=request.lesson_id)}
 
     def run_draft(state: AgentState):
         request = Draft.model_validate(state["request"])

@@ -9,6 +9,7 @@ import { AgentResult, AgentTools, SourceLinks, SourcePreview } from "./agent-res
 import { BrandMark, ErrorState, IconBox, LessonSummary, Select, Skeleton } from "./shared";
 import { Button } from "@/components/ui/button";
 import { ApiError, api, errorText } from "@/lib/api";
+import { isTextAttachment, textAttachmentAccept } from "@/lib/attachments";
 import { actions, makePrompt, sendToAgent, tool } from "@/lib/assistant";
 import { formatDay } from "@/lib/dates";
 import type { Action, Artifact, Attachment, ChatSession, Course, Lesson, Message, Source, SourceLink, Teacher, ToolCall } from "@/lib/types";
@@ -19,7 +20,6 @@ type ModelStatus = "unchecked" | "connected" | "unavailable";
 type Pending = { session: string; controller: AbortController; calls: ToolCall[] };
 
 const limits = { count: 4, chars: 15500 };
-const supportedFiles = /\.(?:txt|md|sql|csv|json|py|js|ts|log|ipynb)$/i;
 const recommendations = [
   { action: "schedule", text: "Что у меня сегодня?", icon: CalendarDays, tone: "indigo" },
   { action: "prepare", text: "Подготовь практику по JOIN для ИС-21.", icon: BookOpen, tone: "teal" },
@@ -175,7 +175,7 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
     const incoming = Array.from(event.target.files ?? []);
     event.target.value = "";
     if (!incoming.length) return;
-    if (incoming.some(file => !supportedFiles.test(file.name))) {
+    if (incoming.some(file => !isTextAttachment(file))) {
       setError("Поддерживаются текстовые файлы, например TXT, SQL, CSV и Markdown.");
       return;
     }
@@ -334,7 +334,7 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
             }
           }} />
           <div className="composer-controls">
-            <input ref={fileInput} type="file" className="sr-only" tabIndex={-1} aria-label="Выбрать текстовые файлы" accept=".txt,.md,.sql,.csv,.json,.py,.js,.ts,.log,.ipynb" multiple onChange={attach} />
+            <input ref={fileInput} type="file" className="sr-only" tabIndex={-1} aria-label="Выбрать текстовые файлы" accept={textAttachmentAccept} multiple onChange={attach} />
             <Button variant="ghost" size="icon" aria-label="Прикрепить файл" title="Прикрепить текстовый файл" onClick={() => fileInput.current?.click()}><Paperclip size={20} /></Button>
             {lesson && <span className="composer-context"><BookOpen size={15} /> {lesson.study_group} · {lesson.title}</span>}
             <span className="composer-spacer" />

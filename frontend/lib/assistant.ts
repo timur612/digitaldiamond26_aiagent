@@ -155,7 +155,7 @@ export async function sendToAgent(
         : "Составь формулировку задания и ожидаемый формат сдачи.";
     request = {
       action: "draft", scope: scopeOf(scope), kind: action === "prepare" ? "lecture" : action,
-      lesson_id: action === "prepare" || action === "presentation" ? lesson?.id : undefined,
+      lesson_id: action !== "announcement" ? lesson?.id : undefined,
       plan_minutes: action === "prepare" && !lesson ? 90 : undefined,
       event_date: action === "announcement" ? lesson?.day : undefined,
       title: (lesson ? `${actions[action]} · ${lesson.title}` : text).slice(0, 200),
@@ -165,6 +165,7 @@ export async function sendToAgent(
   if (scope && action === "review" && assignment && files.length) {
     request = {
       action: "review", scope: scopeOf(scope), assignment_id: assignment.id,
+      lesson_id: lesson?.id, submission_name: files[0].name.slice(0, 200),
       submission_ref: files[0].name.slice(0, 100), submission: attachments,
     };
   }

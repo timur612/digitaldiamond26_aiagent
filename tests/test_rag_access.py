@@ -22,6 +22,7 @@ from app.db import Database
 from app.model import Scope, SlideDeck
 from app.postgres import grant_course, index_document
 from app.tools.retrieval import set_rag_reader
+from app.tools.review import Scores
 from data.pipeline import Engine, ingest_one
 from data.postgres import connect
 from data.rag import insert_chunks
@@ -29,6 +30,11 @@ from data.structure import Fragment
 
 
 class ScriptedModel:
+    native_schema = True
+
+    def generate(self, instructions, data):
+        return "Материал для проверки."
+
     def converse(self, messages, tools, config):
         self.tool_sets.append({tool.name for tool in tools})
         if isinstance(messages[-1], HumanMessage):
@@ -43,6 +49,11 @@ class ScriptedModel:
         self.draft_data = json.loads(data)
         if schema is SlideDeck:
             return schema(slides=[{"title": "Разбор JOIN", "body": "Пример SQL и выводы."}])
+        if schema is Scores:
+            return schema(criteria=[
+                {"number": criterion["number"], "points": criterion["max_points"], "feedback": "Решение представлено."}
+                for criterion in self.draft_data["rubric"]
+            ])
         return schema(goals="Учебная цель.", opening="Введение.", explanation="Объяснение.", practice="Упражнение.",
                       summary="Итоги.", homework="Самостоятельная практика.")
 
@@ -88,6 +99,7 @@ class RagAccessTests(unittest.TestCase):
             connection.execute(
                 """INSERT INTO lessons VALUES
                    ('lesson-one', 'db', 'g1', '2026-11-29', '09:00', '10:30', 'scopeprobe', 'practice', 'А-101'),
+                   ('lesson-other', 'db', 'g1', '2026-12-03', '09:00', '10:30', 'Агрегации', 'practice', 'А-101'),
                    ('lesson-two', 'db', 'g2', '2026-11-29', '11:00', '12:30', 'scopeprobe', 'practice', 'А-103')"""
             )
             for doc_id, course_id, group_id in (("p1", "db", "g1"), ("p2", "db", "g2"), ("p3", "algo", "g1")):
@@ -450,3 +462,58 @@ class RagAccessTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT count(*) AS n FROM jobs WHERE payload ->> 'approval_id' = %s",
                                           (approval_id,)).fetchone()["n"], 1)
             self.assertIsNone(conn.execute("SELECT id FROM publications WHERE approval_id = %s", (approval_id,)).fetchone())
+
+    def test_workspace_lists_only_the_selected_lesson_and_can_attach_old_drafts(self):
+        headers = self.alina_headers
+        mine = self.client.get("/courses/db/lessons", headers=headers).raise_for_status().json()["lessons"]
+        other_teacher = self.client.get("/courses/db/lessons", headers=self.boris_headers).raise_for_status().json()["lessons"]
+        self.assertCountEqual([row["id"] for row in mine], ["lesson-one", "lesson-other", "lesson-two"])
+        self.assertEqual([row["id"] for row in other_teacher], ["lesson-two"])
+        self.assertEqual(self.client.get("/lessons/lesson-one/drafts", headers=self.boris_headers).status_code, 404)
+
+        created = self.make_workspace_draft("lecture")
+        self.assertEqual(created["lesson_id"], "lesson-one")
+        draft_id = created["approval_id"]
+        unrelated = self.client.get("/lessons/lesson-other/drafts", headers=headers).raise_for_status().json()["drafts"]
+        self.assertNotIn(draft_id, [row["approval_id"] for row in unrelated])
+        attempted = self.client.post(f"/lessons/lesson-other/drafts/{draft_id}", headers=headers)
+        self.assertEqual(attempted.status_code, 409)
+
+        old = self.client.post("/agent", headers=headers, json={
+            "action": "draft", "kind": "lecture", "scope": {"course_id": "db", "group_id": "g1"},
+            "title": "Прежний конспект", "instructions": "Создай конспект",
+        }).raise_for_status().json()["approval_id"]
+        self.assertEqual(self.client.post(f"/lessons/lesson-two/drafts/{old}", headers=headers).status_code, 404)
+        linked = self.client.post(f"/lessons/lesson-other/drafts/{old}", headers=headers).raise_for_status().json()
+        self.assertEqual(linked["lesson_id"], "lesson-other")
+        loaded = self.client.get(f"/approvals/{old}", headers=headers).raise_for_status().json()
+        self.assertEqual(loaded["lesson_id"], "lesson-other")
+
+    def test_workspace_reviews_use_the_assignment_and_history_of_the_selected_lesson(self):
+        headers = self.alina_headers
+        scope = {"course_id": "db", "group_id": "g1"}
+        draft = self.client.post("/agent", headers=headers, json={
+            "action": "draft", "kind": "assignment", "scope": scope, "lesson_id": "lesson-one",
+            "title": "Задача для первой пары", "instructions": "Подготовь упражнение",
+            "due_at": "2026-12-06T18:00:00+09:00", "rubric": {"Решение": 4},
+        }).raise_for_status().json()
+        assignment_id = draft["approval_id"]
+        self.client.post(f"/approvals/{assignment_id}/confirm", headers=headers).raise_for_status()
+        related = self.client.get("/lessons/lesson-one/reviews", headers=headers).raise_for_status().json()
+        self.assertEqual(related["assignments"][0]["id"], assignment_id)
+        unrelated = self.client.get("/lessons/lesson-other/reviews", headers=headers).raise_for_status().json()
+        self.assertNotIn(assignment_id, [item["id"] for item in unrelated["assignments"]])
+
+        payload = {"action": "review", "scope": scope, "lesson_id": "lesson-one", "assignment_id": assignment_id,
+                   "submission_ref": "workspace-attempt", "submission_name": "answer.txt", "submission": "Ответ студента"}
+        self.assertEqual(self.client.post("/agent", headers=headers,
+                                         json={**payload, "lesson_id": "lesson-other"}).status_code, 404)
+        preview = self.client.post("/agent", headers=headers, json=payload).raise_for_status().json()
+        self.assertEqual(preview["lesson_id"], "lesson-one")
+        self.assertEqual(preview["preview"]["submission_name"], "answer.txt")
+        self.assertEqual(preview["preview"]["points"], 4)
+        self.client.post(f"/approvals/{preview['approval_id']}/confirm", headers=headers).raise_for_status()
+        related = self.client.get("/lessons/lesson-one/reviews", headers=headers).raise_for_status().json()
+        self.assertEqual(related["reviews"][0]["status"], "confirmed")
+        unrelated = self.client.get("/lessons/lesson-other/reviews", headers=headers).raise_for_status().json()
+        self.assertEqual(unrelated["reviews"], [])

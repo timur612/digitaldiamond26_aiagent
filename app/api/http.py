@@ -26,13 +26,16 @@ from ..clock import lesson_time
 from ..conversations import conversation_turn, create_conversation
 from ..db import Conflict, Database, Forbidden, NotFound, teaching_pairs
 from ..model import (
-    AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision,
+    AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision, Scope,
 )
 from ..tools.draft import revise_content
 from ..tools.retrieval import source_by_id
+from ..tools.review import lesson_assignments
+from ..tools.schedule import get_lesson, list_lessons
 
 bearer = HTTPBearer(auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+PathID = Annotated[str, Path(min_length=1, max_length=100)]
 DATABASE_ERRORS = (sqlite3.Error, PostgresError)
 ERROR_STATUS = {Forbidden: 403, NotFound: 404, Conflict: 409, ModelError: 502,
                 **dict.fromkeys(DATABASE_ERRORS, 503)}
@@ -159,6 +162,29 @@ def create_app(
     @app.get("/drafts/{draft_id}/versions")
     def list_draft_versions(draft_id: UUID, teacher: dict = Depends(current_teacher)):
         return approvals.list_drafts(db, teacher["id"], draft_id=draft_id.hex)
+
+    @app.get("/courses/{course_id}/lessons")
+    def course_lessons(course_id: PathID, teacher: dict = Depends(current_teacher)):
+        if not any(pair["course_id"] == course_id for pair in teaching_pairs(db, teacher["id"])):
+            raise Forbidden("Нет доступа к дисциплине")
+        return {"lessons": list_lessons(db, teacher["id"], course_id=course_id)}
+
+    @app.get("/lessons/{lesson_id}/drafts")
+    def lesson_drafts(lesson_id: PathID, teacher: dict = Depends(current_teacher)):
+        lesson = get_lesson(db, teacher["id"], lesson_id)
+        scope = Scope(course_id=lesson["course_id"], group_id=lesson["group_id"])
+        return approvals.list_drafts(db, teacher["id"], scope=scope, lesson_id=lesson_id)
+
+    @app.post("/lessons/{lesson_id}/drafts/{approval_id}")
+    def attach_draft(lesson_id: PathID, approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        return approvals.attach_draft(db, teacher["id"], approval_id.hex, lesson_id)
+
+    @app.get("/lessons/{lesson_id}/reviews")
+    def lesson_reviews(lesson_id: PathID, teacher: dict = Depends(current_teacher)):
+        lesson = get_lesson(db, teacher["id"], lesson_id)
+        scope = Scope(course_id=lesson["course_id"], group_id=lesson["group_id"])
+        return {"assignments": lesson_assignments(db, teacher["id"], lesson_id, scope),
+                "reviews": approvals.list_lesson_reviews(db, teacher["id"], lesson_id, scope)}
 
     @app.patch("/approvals/{approval_id}")
     def revise_preview(approval_id: UUID, changes: PreviewRevision, teacher: dict = Depends(current_teacher)):

@@ -65,3 +65,12 @@ def get_lesson(db: Database, teacher_id: int, lesson_id: str, *, scope: Scope | 
     if not lessons:
         raise NotFound("Занятие не найдено")
     return with_duration(lessons[0])
+
+
+def require_lesson_scope(connection, lesson_id: str, scope: Scope):
+    match = connection.execute(
+        "SELECT 1 FROM lessons WHERE id = ? AND course_id = ? AND group_id = ?",
+        (lesson_id, scope.course_id, scope.group_id),
+    ).fetchone()
+    if not match:
+        raise NotFound("Занятие не найдено")

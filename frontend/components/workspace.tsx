@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BookOpen, CalendarDays, ChevronDown, ChevronRight, ClipboardCheck, FilePenLine, FolderOpen, LayoutGrid,
+  BookOpen, CalendarDays, ChevronDown, ChevronRight, FolderOpen, LayoutGrid,
   LoaderCircle, LogOut, Menu, Moon, Settings2, Sparkles, Sun, X,
 } from "lucide-react";
 import Link from "next/link";
@@ -9,6 +9,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, errorText } from "@/lib/api";
 import { anchorDay, shiftDay } from "@/lib/dates";
+import { lessonActions, lessonUrl } from "@/lib/lesson-navigation";
 import type { Action, Lesson, Teacher } from "@/lib/types";
 import { useLessons } from "@/lib/use-lessons";
 import { cn, teacherName } from "@/lib/utils";
@@ -17,17 +18,15 @@ import { Card } from "@/components/ui/card";
 import { Assistant, type AssistantLaunch } from "./assistant";
 import { Overview } from "./overview";
 import { Schedule } from "./schedule";
-import { LessonWorkspace } from "./lesson-workspace";
+import { CoursesWorkspace } from "./courses-workspace";
 import { BrandMark, Dialog, ErrorState, IconBox, Skeleton } from "./shared";
 
 const navigation = [
   { path: "/", label: "Обзор", icon: LayoutGrid, planned: false },
   { path: "/assistant", label: "AI-ассистент", icon: Sparkles, planned: false },
   { path: "/schedule", label: "Расписание", icon: CalendarDays, planned: false },
-  { path: "/courses", label: "Дисциплины", icon: BookOpen, planned: true },
+  { path: "/courses", label: "Дисциплины", icon: BookOpen, planned: false },
   { path: "/materials", label: "Материалы", icon: FolderOpen, planned: true },
-  { path: "/drafts", label: "Черновики", icon: FilePenLine, planned: false },
-  { path: "/submissions", label: "Работы студентов", icon: ClipboardCheck, planned: true },
 ] as const;
 
 function rememberLogout(loggedOut: boolean) {
@@ -103,6 +102,11 @@ export function Workspace() {
   }
 
   function openAssistant(action: Action, lesson?: Lesson) {
+    const tab = lessonActions[action];
+    if (lesson && tab) {
+      router.push(lessonUrl(lesson, tab));
+      return;
+    }
     setLaunch({ id: crypto.randomUUID(), action, lesson });
     router.push("/assistant");
   }
@@ -144,7 +148,7 @@ export function Workspace() {
         {(teacher || authStatus === "loading") && <>
           {path === "/" && <Overview {...overview} today={today} launch={openAssistant} />}
           {path === "/schedule" && <Suspense fallback={<Skeleton className="page-skeleton" />}><Schedule today={today} teacher={teacher} launch={openAssistant} /></Suspense>}
-          {path === "/drafts" && teacher && <Suspense fallback={<Skeleton className="page-skeleton" />}><LessonWorkspace teacher={teacher} launch={openAssistant} /></Suspense>}
+          {path === "/courses" && teacher && <Suspense fallback={<Skeleton className="page-skeleton" />}><CoursesWorkspace teacher={teacher} /></Suspense>}
           {selected?.planned && <div className="page-content planned-page">
             <h1>{selected.label}</h1>
             <Card className="planned-card"><IconBox><selected.icon size={24} /></IconBox><h2>Раздел в разработке</h2><Button asChild variant="outline"><Link href="/assistant"><Sparkles size={17} />Открыть ассистента</Link></Button></Card>

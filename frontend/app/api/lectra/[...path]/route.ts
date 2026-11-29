@@ -3,9 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 const SESSION = "lectra_session";
 const demo = () => process.env.LECTRA_DEMO_MODE !== "false";
 const uuid = "(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})";
+const id = "[a-z0-9_-]{1,100}";
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(?:me|sources/[a-z0-9_-]{1,100}|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
-  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|conversations(?:/${uuid}/turns)?|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
+  GET: new RegExp(`^(?:me|sources/${id}|courses/${id}/lessons|lessons/${id}/(?:drafts|reviews)|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
+  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|conversations(?:/${uuid}/turns)?|lessons/${id}/drafts/${uuid}|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
   PATCH: new RegExp(`^approvals/${uuid}$`, "i"),
 };
 

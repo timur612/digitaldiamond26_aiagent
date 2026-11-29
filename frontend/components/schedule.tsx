@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, ChevronLeft, ChevronRight, Clock3, FilePenLine, List, MapPin, PanelTop, Presentation, Search, Sparkles, Users } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, FilePenLine, List, MapPin, PanelTop, Presentation, Search, Sparkles, Users } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { CourseTag, Dialog, EmptyState, ErrorState, IconBox, LessonMeta, Select,
 
 type Mode = "day" | "week" | "list";
 const modes = [{ id: "day", label: "День", icon: PanelTop }, { id: "week", label: "Неделя", icon: CalendarDays }, { id: "list", label: "Список", icon: List }] as const;
-const detailActions = [{ id: "prepare", icon: Sparkles }, { id: "materials", icon: Search }, { id: "presentation", icon: Presentation }, { id: "assignment", icon: FilePenLine }] as const;
+const detailActions = [{ id: "prepare", icon: Sparkles }, { id: "materials", icon: Search }, { id: "presentation", icon: Presentation }, { id: "assignment", icon: FilePenLine }, { id: "review", icon: ClipboardCheck }] as const;
 const calendarDate = /^\d{4}-\d{2}-\d{2}$/;
 
 interface Props {
