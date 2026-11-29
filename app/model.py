@@ -24,17 +24,6 @@ class IntentRequest(Input):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)]
 
 
-class PreviewRevision(Input):
-    due_at: AwareDatetime | None = None
-    instructions: Text | None = None
-
-    @model_validator(mode="after")
-    def require_change(self):
-        if self.due_at is None and self.instructions is None:
-            raise ValueError("Укажите новый срок или опишите изменение текста")
-        return self
-
-
 class Scope(Input):
     course_id: Identifier
     group_id: Identifier
@@ -95,13 +84,67 @@ class Review(Input):
     submission: Text
 
 
+DraftKind = Literal["lecture", "assignment", "announcement", "presentation"]
+PlanMinutes = Annotated[int, Field(strict=True, ge=1, le=1_440)]
+Section = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_500)]
+
+
+class LessonStage(Input):
+    title: Title
+    minutes: PlanMinutes
+    body: Section
+
+
+class LessonPlan(Input):
+    goals: Section
+    stages: Annotated[list[LessonStage], Field(min_length=1, max_length=18)]
+    homework: Section | None = None
+
+    @model_validator(mode="after")
+    def validate_duration(self):
+        if sum(stage.minutes for stage in self.stages) > 1_440:
+            raise ValueError("Суммарная длительность занятия не может превышать 1440 минут")
+        return self
+
+
+class Slide(Input):
+    title: Title
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)]
+
+
+class SlideDeck(Input):
+    slides: Annotated[list[Slide], Field(min_length=1, max_length=15)]
+
+
+class PreviewRevision(Input):
+    title: Title | None = None
+    body: Text | None = None
+    due_at: AwareDatetime | None = None
+    instructions: Text | None = None
+    event_date: date | None = None
+    rubric: Rubric | None = None
+    lesson_plan: LessonPlan | None = None
+    slides: list[Slide] | None = Field(default=None, min_length=1, max_length=15)
+
+    @model_validator(mode="after")
+    def require_change(self):
+        fields = self.model_fields_set
+        required_fields = fields.intersection({"title", "body", "instructions", "lesson_plan", "slides"})
+        if not fields or any(getattr(self, name) is None for name in required_fields):
+            raise ValueError("Введите изменения черновика")
+        if len(fields.intersection({"body", "instructions", "lesson_plan", "slides"})) > 1:
+            raise ValueError("За один раз можно изменить только один вид содержимого")
+        return self
+
+
 class Draft(Input):
     action: Literal["draft"]
     scope: Scope
-    kind: Literal["lecture", "assignment", "announcement"]
+    kind: DraftKind
     title: Title
     instructions: Text
     lesson_id: Identifier | None = None
+    plan_minutes: PlanMinutes | None = None
     due_at: datetime | None = None
     rubric: Rubric | None = None
     event_date: date | None = None
@@ -115,6 +158,8 @@ class Draft(Input):
             raise ValueError("Срок сдачи и критерии относятся к заданию")
         if self.event_date is not None and self.kind != "announcement":
             raise ValueError("Дата события относится к объявлению")
+        if self.plan_minutes is not None and self.kind != "lecture":
+            raise ValueError("Длительность относится к плану занятия")
         return self
 
 

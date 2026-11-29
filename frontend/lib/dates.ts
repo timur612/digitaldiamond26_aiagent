@@ -3,8 +3,9 @@ import type { Lesson } from "./types";
 export const DEMO_CLOCK = "2026-12-02T08:00:00+09:00";
 export const TIME_ZONE = "Asia/Yakutsk";
 
-export function anchorDay(demo: boolean) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(demo ? new Date(DEMO_CLOCK) : new Date());
+export function anchorDay(demo: boolean, now?: string) {
+  const date = now ? new Date(now) : demo ? new Date(DEMO_CLOCK) : new Date();
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(date);
 }
 
 function asDate(day: string) {

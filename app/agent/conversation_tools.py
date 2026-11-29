@@ -7,7 +7,7 @@ from langgraph.prebuilt import ToolRuntime
 from psycopg import Error as PostgresError
 
 from ..db import Database, NotFound
-from ..model import Draft, Identifier, Retrieval, Scope, Title
+from ..model import Draft, DraftKind, Identifier, PlanMinutes, Retrieval, Scope, Title
 from ..tools.retrieval import retrieval, search_result, source_by_id
 from ..tools.schedule import get_lesson as lesson_by_id, list_lessons, with_duration
 from .dialogue import deadline_from, normalize, scope_of
@@ -180,13 +180,14 @@ def create_conversation_tools(db: Database):
 
     @tool
     def save_draft(
-        runtime: ConversationRuntime, course_id: Identifier, kind: Literal["lecture", "assignment", "announcement"],
+        runtime: ConversationRuntime, course_id: Identifier, kind: DraftKind,
         title: Title, group: Identifier | None = None, lesson_id: Identifier | None = None,
+        plan_minutes: PlanMinutes | None = None,
     ) -> dict:
         """Подготовить предпросмотр нового учебного материала, задания или объявления.
 
         Укажи курс, группу, вид и заголовок черновика. Для плана занятия возьми lesson_id из get_schedule
-        и сначала найди материалы по теме через search_course. Черновик будет доступен для подтверждения преподавателем.
+        и сначала найди материалы по теме через search_course. Для плана без занятия укажи plan_minutes, если длительность известна.
         """
         scope, error = select_scope(runtime, course_id, group)
         if error:
@@ -195,7 +196,7 @@ def create_conversation_tools(db: Database):
         instructions = runtime.state["draft_instructions"]
         request = Draft(
             action="draft", scope=scope, kind=kind, title=title, instructions=instructions,
-            lesson_id=lesson_id,
+            lesson_id=lesson_id, plan_minutes=plan_minutes if kind == "lecture" else None,
             due_at=deadline_from(instructions, ctx.clock) if kind == "assignment" else None,
         )
         return {"status": "ok", "scope": scope, "request": request.model_dump(mode="json")}

@@ -148,10 +148,18 @@ CREATE TABLE IF NOT EXISTS drafts (
     author_id bigint NOT NULL REFERENCES users(id),
     course_id text NOT NULL,
     group_id text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('lecture', 'assignment', 'announcement')),
+    kind text NOT NULL CHECK (kind IN ('lecture', 'assignment', 'announcement', 'presentation')),
     created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (course_id, group_id) REFERENCES course_offerings(course_id, group_id)
 );
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'drafts'::regclass
+               AND conname = 'drafts_kind_check' AND pg_get_constraintdef(oid) NOT LIKE '%presentation%') THEN
+        ALTER TABLE drafts DROP CONSTRAINT drafts_kind_check;
+        ALTER TABLE drafts ADD CONSTRAINT drafts_kind_check CHECK (kind IN ('lecture', 'assignment', 'announcement', 'presentation'));
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS draft_versions (
     id text PRIMARY KEY,
     draft_id text NOT NULL REFERENCES drafts(id),
@@ -257,6 +265,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS jobs_pending_idx ON jobs(available_at) WHERE status = 'pending';
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_pptx_approval_idx ON jobs ((payload ->> 'approval_id')) WHERE kind = 'pptx';
+CREATE UNIQUE INDEX IF NOT EXISTS artifacts_pptx_version_idx ON artifacts (draft_version_id) WHERE kind = 'pptx';
 
 CREATE TABLE IF NOT EXISTS conversations (
     id text PRIMARY KEY,

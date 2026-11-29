@@ -1,4 +1,4 @@
-import type { Artifact, Lesson, LessonAnswer, Scope, Source, Teacher, ToolCall } from "./types";
+import type { Artifact, DraftKind, Lesson, LessonAnswer, LessonPlan, Scope, Slide, Source, SourceLink, Teacher, ToolCall } from "./types";
 
 const API = "/api/lectra";
 
@@ -11,25 +11,37 @@ export class ApiError extends Error {
 export type AgentRequest =
   | { action: "schedule"; start: string; end: string; scope?: Scope }
   | { action: "retrieval"; scope: Scope; query: string; kind?: Source["kind"]; limit?: number }
-  | { action: "draft"; scope: Scope; kind: "lecture" | "assignment"; title: string; instructions: string; lesson_id?: string }
+  | { action: "draft"; scope: Scope; kind: DraftKind; title: string; instructions: string; lesson_id?: string; event_date?: string; plan_minutes?: number }
   | { action: "review"; scope: Scope; assignment_id: string; submission_ref: string; submission: string };
 
 export interface Approval {
   approval_id: string;
   action: "draft" | "review";
   status: Artifact["status"];
+  scope: Scope;
   can_confirm: boolean;
   preview: {
     title?: string;
     kind?: Artifact["kind"];
     body?: string;
+    draft_id?: string;
+    draft_version?: number;
     due_at?: string | null;
+    event_date?: string | null;
+    rubric?: Record<string, number> | null;
+    lesson_plan?: LessonPlan;
+    slides?: Slide[];
+    sources?: SourceLink[];
+    evidence_chunk_ids?: number[];
     assignment_title?: string;
     points?: number;
     max_points?: number;
     criteria?: Artifact["criteria"];
   };
 }
+
+export type DraftEdits = Pick<Approval["preview"], "title" | "body" | "due_at" | "event_date" | "rubric" | "lesson_plan" | "slides">;
+export type ExportStatus = "idle" | "pending" | "running" | "succeeded" | "failed";
 
 export interface RetrievalPayload {
   status: "ok" | "no_evidence" | "unavailable";
@@ -87,10 +99,10 @@ async function readEvents<T>(response: Response, onTool?: (tool: ToolCall) => vo
 }
 
 async function request<T>(
-  path: string, body?: object, signal?: AbortSignal, onTool?: (tool: ToolCall) => void,
+  path: string, body?: object, signal?: AbortSignal, onTool?: (tool: ToolCall) => void, method = body ? "POST" : "GET",
 ): Promise<T> {
   const response = await fetch(`${API}${path}`, {
-    method: body ? "POST" : "GET",
+    method,
     headers: { ...(body && { "Content-Type": "application/json" }), Accept: onTool ? "application/json, text/event-stream" : "application/json" },
     body: body && JSON.stringify(body),
     cache: "no-store",
@@ -124,6 +136,13 @@ export const api = {
     request<ConversationResponse>(`/conversations/${thread}/turns`, { text }, signal, onTool),
   decide: (id: string, confirm: boolean) =>
     request<Approval>(`/approvals/${id}/${confirm ? "confirm" : "cancel"}`, {}),
+  draft: (id: string, signal?: AbortSignal) => request<Approval>(`/approvals/${id}`, undefined, signal),
+  drafts: (signal?: AbortSignal) => request<{ drafts: Approval[] }>("/drafts", undefined, signal),
+  versions: (id: string, signal?: AbortSignal) => request<{ drafts: Approval[] }>(`/drafts/${id}/versions`, undefined, signal),
+  revise: (id: string, edits: DraftEdits) => request<Approval>(`/approvals/${id}`, edits, undefined, undefined, "PATCH"),
+  startExport: (id: string) => request<{ status: ExportStatus }>(`/approvals/${id}/export`, {}),
+  exportStatus: (id: string, signal?: AbortSignal) => request<{ status: ExportStatus }>(`/approvals/${id}/export`, undefined, signal),
+  exportUrl: (id: string) => `${API}/approvals/${id}/export/download`,
 };
 
 export function errorText(error: unknown) {

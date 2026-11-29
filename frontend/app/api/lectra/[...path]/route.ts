@@ -4,8 +4,9 @@ const SESSION = "lectra_session";
 const demo = () => process.env.LECTRA_DEMO_MODE !== "false";
 const uuid = "(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})";
 const routes: Record<string, RegExp> = {
-  GET: /^(?:me|sources\/[a-z0-9_-]{1,100})$/i,
-  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|conversations(?:/${uuid}/turns)?|approvals/${uuid}/(?:confirm|cancel))$`, "i"),
+  GET: new RegExp(`^(?:me|sources/[a-z0-9_-]{1,100}|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
+  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|conversations(?:/${uuid}/turns)?|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
+  PATCH: new RegExp(`^approvals/${uuid}$`, "i"),
 };
 
 type Context = { params: Promise<{ path: string[] }> };
@@ -31,7 +32,7 @@ async function forward(request: NextRequest, context: Context) {
   const target = path === "auth/demo" ? "auth/login" : path;
   const body = path === "auth/demo"
     ? JSON.stringify({ username: "mock-alina", password: "mock-alina-pass" })
-    : request.method === "POST" ? await request.text() : undefined;
+    : request.method === "GET" ? undefined : await request.text();
 
   try {
     const upstream = await fetch(`${base}/${target}`, {
@@ -59,11 +60,13 @@ async function forward(request: NextRequest, context: Context) {
         headers: { "Cache-Control": "no-store" },
       });
     }
+    const disposition = upstream.headers.get("content-disposition");
     const response = new NextResponse(upstream.body, {
       status: upstream.status,
       headers: {
         "Content-Type": upstream.headers.get("content-type") ?? "application/json",
         "Cache-Control": "no-store",
+        ...(disposition && { "Content-Disposition": disposition }),
       },
     });
     if (logout || upstream.status === 401 && !login) response.cookies.delete(SESSION);
@@ -75,3 +78,4 @@ async function forward(request: NextRequest, context: Context) {
 
 export const GET = forward;
 export const POST = forward;
+export const PATCH = forward;

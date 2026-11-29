@@ -58,6 +58,20 @@ CREATE TABLE IF NOT EXISTS approvals (
     status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'cancelled')),
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS files (
+    id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL, format TEXT NOT NULL,
+    storage_path TEXT NOT NULL, size_bytes INTEGER NOT NULL, UNIQUE (sha256, format)
+);
+CREATE TABLE IF NOT EXISTS artifacts (
+    id INTEGER PRIMARY KEY, draft_version_id TEXT NOT NULL REFERENCES approvals(id),
+    file_id INTEGER NOT NULL REFERENCES files(id), kind TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS artifacts_pptx_version_idx ON artifacts(draft_version_id) WHERE kind = 'pptx';
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    payload TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, available_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_pptx_approval_idx ON jobs ((payload ->> 'approval_id')) WHERE kind = 'pptx';
 CREATE TABLE IF NOT EXISTS reviews (
     id TEXT PRIMARY KEY REFERENCES approvals(id),
     assignment_id TEXT NOT NULL REFERENCES documents(id),

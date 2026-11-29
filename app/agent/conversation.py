@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 from .. import approvals
 from ..db import Forbidden, NotFound, teaching_pairs
 from ..model import AgentRequest, ConversationResponse, Draft
-from ..tools.draft import revise_text
+from ..tools.draft import revise_content
 from ..tools.retrieval import NO_EVIDENCE, SEARCH_UNAVAILABLE, search_result, source_excerpt
 from .conversation_tools import create_conversation_tools
 from .dialogue import deadline_from, scope_matches, scope_of
@@ -228,9 +228,9 @@ def create_conversation_graph(db, model, tools, checkpointer):
         if revision := plan.get("revision"):
             approvals.require_editable(result)
             instructions = revision.get("instructions")
-            body = revise_text(result["preview"]["body"], instructions, model) if instructions else None
+            edits = revise_content(result["preview"], instructions, model) if instructions else {}
             result = approvals.revise(
-                db, teacher_id, result["approval_id"], body=body, due_at=revision.get("due_at"),
+                db, teacher_id, result["approval_id"], edits=edits, due_at=revision.get("due_at"),
             )
         if payload := plan.get("request"):
             typed = REQUEST.validate_python(payload)
@@ -368,6 +368,10 @@ def create_conversation_graph(db, model, tools, checkpointer):
             response["question"] = "Какой черновик подготовить первым?"
         elif drafts:
             request = Draft.model_validate(drafts[0]["request"])
+            if state["route"] == "presentation" and request.kind == "lecture":
+                request = request.model_copy(update={"kind": "presentation", "plan_minutes": None})
+            if state["route"] == "lesson_preparation" and request.kind == "lecture" and not request.lesson_id and not request.plan_minutes:
+                request = request.model_copy(update={"plan_minutes": 90})
             scope = request.scope.model_dump()
             sources = turn_sources(outputs, scope)["sources"]
             searched = any(output.get("scope") == scope and output.get("status") == "no_evidence"

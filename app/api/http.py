@@ -2,32 +2,33 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from threading import Event, Thread
 from typing import Annotated
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from psycopg import Error as PostgresError
 
-from .. import approvals, auth
+from .. import approvals, auth, exports
 from ..agent.actions import create_action_graph
 from ..agent.conversation import create_conversation_graph
 from ..agent.gateway import LLM, ModelError
 from ..agent.intent import choose_action, load_examples
 from ..agent.state import TurnContext
+from ..clock import lesson_time
 from ..conversations import conversation_turn, create_conversation
 from ..db import Conflict, Database, Forbidden, NotFound, teaching_pairs
 from ..model import (
     AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision,
 )
-from ..tools.draft import revise_text
+from ..tools.draft import revise_content
 from ..tools.retrieval import source_by_id
 
 bearer = HTTPBearer(auto_error=False)
@@ -49,7 +50,7 @@ def create_app(
     load_dotenv()
     db = db if db is not None else Database()
     graph = create_action_graph(db, model)
-    current_time = clock or (lambda: datetime.now(ZoneInfo("Asia/Yakutsk")))
+    current_time = clock or lesson_time
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -57,7 +58,14 @@ def create_app(
         storage = PostgresSaver.from_conn_string(db.dsn) if db.dsn else SqliteSaver.from_conn_string(str(db.path))
         with storage as checkpointer:
             app.state.conversation_graph = create_conversation_graph(db, model, graph, checkpointer)
-            yield
+            stop = Event()
+            worker = Thread(target=exports.run_export_worker, args=(db, stop), daemon=True, name="pptx-worker")
+            worker.start()
+            try:
+                yield
+            finally:
+                stop.set()
+                worker.join(timeout=6)
 
     app = FastAPI(title="Lectra AI", lifespan=lifespan)
 
@@ -100,7 +108,7 @@ def create_app(
     @app.get("/me")
     def me(teacher: dict = Depends(current_teacher)):
         pairs = teaching_pairs(db, teacher["id"])
-        return {"username": teacher["username"], "teaching": [
+        return {"username": teacher["username"], "now": current_time().isoformat(), "teaching": [
             {key: value for key, value in pair.items() if key != "allowed"} for pair in pairs
         ]}
 
@@ -144,13 +152,22 @@ def create_app(
     def get_preview(approval_id: UUID, teacher: dict = Depends(current_teacher)):
         return approvals.get_preview(db, teacher["id"], approval_id.hex)
 
+    @app.get("/drafts")
+    def list_drafts(teacher: dict = Depends(current_teacher)):
+        return approvals.list_drafts(db, teacher["id"])
+
+    @app.get("/drafts/{draft_id}/versions")
+    def list_draft_versions(draft_id: UUID, teacher: dict = Depends(current_teacher)):
+        return approvals.list_drafts(db, teacher["id"], draft_id=draft_id.hex)
+
     @app.patch("/approvals/{approval_id}")
     def revise_preview(approval_id: UUID, changes: PreviewRevision, teacher: dict = Depends(current_teacher)):
         current = approvals.get_preview(db, teacher["id"], approval_id.hex)
         approvals.require_editable(current)
-        body = revise_text(current["preview"]["body"], changes.instructions, model) if changes.instructions else None
-        due_at = changes.due_at.isoformat() if changes.due_at else None
-        return approvals.revise(db, teacher["id"], approval_id.hex, body=body, due_at=due_at)
+        edits = changes.model_dump(mode="json", exclude_unset=True, exclude={"instructions"})
+        if changes.instructions:
+            edits.update(revise_content(current["preview"], changes.instructions, model))
+        return approvals.revise(db, teacher["id"], approval_id.hex, edits=edits)
 
     @app.post("/approvals/{approval_id}/confirm")
     def confirm(approval_id: UUID, teacher: dict = Depends(current_teacher)):
@@ -159,6 +176,20 @@ def create_app(
     @app.post("/approvals/{approval_id}/cancel")
     def cancel(approval_id: UUID, teacher: dict = Depends(current_teacher)):
         return approvals.decide(db, teacher["id"], approval_id.hex, approve=False)
+
+    @app.post("/approvals/{approval_id}/export", status_code=202)
+    def start_export(approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        return exports.export_job(db, teacher["id"], approval_id.hex, enqueue=True)
+
+    @app.get("/approvals/{approval_id}/export")
+    def export_status(approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        return exports.export_job(db, teacher["id"], approval_id.hex)
+
+    @app.get("/approvals/{approval_id}/export/download")
+    def download_export(approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        path, filename = exports.export_file(db, teacher["id"], approval_id.hex)
+        return FileResponse(path, media_type=exports.PPTX_MEDIA_TYPE, filename=filename,
+                            headers={"Cache-Control": "no-store"})
 
     return app
 

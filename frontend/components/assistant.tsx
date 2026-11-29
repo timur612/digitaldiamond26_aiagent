@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ApiError, api, errorText } from "@/lib/api";
 import { actions, makePrompt, sendToAgent, tool } from "@/lib/assistant";
 import { formatDay } from "@/lib/dates";
-import type { Action, Artifact, Attachment, ChatSession, Course, Lesson, Message, Source, Teacher, ToolCall } from "@/lib/types";
+import type { Action, Artifact, Attachment, ChatSession, Course, Lesson, Message, Source, SourceLink, Teacher, ToolCall } from "@/lib/types";
 import { citationId, cn, scopeOf, teacherName } from "@/lib/utils";
 
 export interface AssistantLaunch { id: string; action: Action; lesson?: Lesson; }
@@ -73,7 +73,7 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
   const [storageError, setStorageError] = useState(false);
   const [history, setHistory] = useState(false);
   const [context, setContext] = useState(showContextByDefault);
-  const [sourcePreview, setSourcePreview] = useState<Source | null>(null);
+  const [sourcePreview, setSourcePreview] = useState<SourceLink | null>(null);
   const [related, setRelated] = useState<{ key: string; sources?: Source[]; error?: string }>();
   const [assignmentQuery, setAssignmentQuery] = useState("");
   const [lookupVersion, setLookupVersion] = useState(0);

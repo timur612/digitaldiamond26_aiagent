@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, ChevronDown, Circle, CircleAlert, Download, ExternalLink, FileText, LoaderCircle, Workflow } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { api, errorText } from "@/lib/api";
 import { toArtifact } from "@/lib/assistant";
 import { TIME_ZONE } from "@/lib/dates";
-import type { AgentResponse, Artifact, Source, ToolCall } from "@/lib/types";
+import type { AgentResponse, Artifact, Source, SourceLink, ToolCall } from "@/lib/types";
 import { citationId } from "@/lib/utils";
 import { Dialog, ErrorState, IconBox, LessonSummary } from "./shared";
 
@@ -51,7 +52,7 @@ function sourceUrl(url: string | undefined) {
   }
 }
 
-export function SourceLinks({ sources, onOpen }: { sources: Source[]; onOpen: (source: Source) => void }) {
+export function SourceLinks({ sources, onOpen }: { sources: SourceLink[]; onOpen: (source: SourceLink) => void }) {
   return <div className="source-links">{sources.map(source => {
     const url = sourceUrl(source.url);
     const id = citationId(source);
@@ -63,7 +64,7 @@ export function SourceLinks({ sources, onOpen }: { sources: Source[]; onOpen: (s
   })}</div>;
 }
 
-export function SourcePreview({ source, onClose }: { source: Source; onClose: () => void }) {
+export function SourcePreview({ source, onClose }: { source: SourceLink; onClose: () => void }) {
   const id = citationId(source);
   const [result, setResult] = useState<{ fragment: Source } | { error: string }>();
   useEffect(() => {
@@ -138,6 +139,7 @@ function ArtifactCard({ artifact, onChange }: { artifact: Artifact; onChange: (a
       {Object.entries(artifact.criteria).map(([name, criterion]) => <div key={name}><span>{name}</span><strong>{criterion.points} / {criterion.max_points}</strong><p>{criterion.feedback}</p></div>)}
     </div>}
     {artifact.dueAt && <p className="muted">Срок сдачи — {formatDeadline(artifact.dueAt)}</p>}
+    {artifact.kind !== "review" && <Button asChild variant="outline" size="sm"><Link href={`/drafts?draft=${artifact.id}`}>Открыть в черновиках</Link></Button>}
     {artifact.status === "pending" && <div className="artifact-controls">
       <Button size="sm" disabled={busy || !artifact.canConfirm} onClick={() => decide(true)}>{busy && <LoaderCircle className="spin" size={15} />}{artifact.kind === "review" ? "Сохранить оценку" : "Подтвердить и сохранить"}</Button>
       <Button variant="outline" size="sm" disabled={busy} onClick={() => decide(false)}>Отменить черновик</Button>
@@ -147,7 +149,7 @@ function ArtifactCard({ artifact, onChange }: { artifact: Artifact; onChange: (a
   </div>;
 }
 
-export function AgentResult({ result, onSource, onArtifact }: { result: AgentResponse; onSource: (source: Source) => void; onArtifact: (artifact: Artifact) => void }) {
+export function AgentResult({ result, onSource, onArtifact }: { result: AgentResponse; onSource: (source: SourceLink) => void; onArtifact: (artifact: Artifact) => void }) {
   return <>
     <Markdown>{result.text}</Markdown>
     {Boolean(result.lessons?.length) && <div className="result-lessons">{result.lessons?.map(lesson => <LessonSummary key={lesson.id} lesson={lesson} />)}</div>}

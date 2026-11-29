@@ -9,6 +9,7 @@ export const actions: Record<Action, string> = {
   materials: "Найти материалы",
   presentation: "Создать презентацию",
   assignment: "Составить домашнее задание",
+  announcement: "Подготовить объявление",
   review: "Проверить работу студента",
 };
 
@@ -91,7 +92,7 @@ export function formatPayload(
   if (!("preview" in payload)) throw new Error("Ответ агента содержит неполные данные занятия.");
   const artifact = toArtifact(payload, action === "presentation" ? "presentation" : undefined);
   const text = artifact.kind === "presentation"
-    ? "Подготовила структуру слайдов. Её можно скачать в Markdown."
+    ? "Слайды готовы. Их можно редактировать и скачать в PPTX из черновиков."
     : artifact.kind === "review" ? "Подготовила оценку по критериям задания." : "Черновик готов к просмотру.";
   return { text, artifact };
 }
@@ -147,13 +148,16 @@ export async function sendToAgent(
     const requirements = /требовани|домашн|что сдавать/i.test(text);
     request = { action: "retrieval", scope: scopeOf(scope), query: (lesson?.title ?? text).slice(0, 200), kind: requirements ? "assignment" : undefined };
   }
-  if (scope && (action === "prepare" || action === "presentation" || action === "assignment")) {
-    const guidance = action === "presentation" ? "Составь структуру презентации в Markdown. Для каждого слайда укажи заголовок и содержание."
+  if (scope && (action === "prepare" || action === "presentation" || action === "assignment" || action === "announcement")) {
+    const guidance = action === "presentation" ? "Для каждого слайда укажи заголовок и содержание."
       : action === "prepare" ? "Составь план занятия. Включи цели, разбивку по времени и практические примеры."
+        : action === "announcement" ? "Напиши краткое объявление для группы."
         : "Составь формулировку задания и ожидаемый формат сдачи.";
     request = {
-      action: "draft", scope: scopeOf(scope), kind: action === "assignment" ? "assignment" : "lecture",
-      lesson_id: action === "prepare" ? lesson?.id : undefined,
+      action: "draft", scope: scopeOf(scope), kind: action === "prepare" ? "lecture" : action,
+      lesson_id: action === "prepare" || action === "presentation" ? lesson?.id : undefined,
+      plan_minutes: action === "prepare" && !lesson ? 90 : undefined,
+      event_date: action === "announcement" ? lesson?.day : undefined,
       title: (lesson ? `${actions[action]} · ${lesson.title}` : text).slice(0, 200),
       instructions: [fullText, guidance].join("\n\n"),
     };

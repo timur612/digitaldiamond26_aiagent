@@ -17,6 +17,7 @@ import { Card } from "@/components/ui/card";
 import { Assistant, type AssistantLaunch } from "./assistant";
 import { Overview } from "./overview";
 import { Schedule } from "./schedule";
+import { LessonWorkspace } from "./lesson-workspace";
 import { BrandMark, Dialog, ErrorState, IconBox, Skeleton } from "./shared";
 
 const navigation = [
@@ -25,7 +26,7 @@ const navigation = [
   { path: "/schedule", label: "Расписание", icon: CalendarDays, planned: false },
   { path: "/courses", label: "Дисциплины", icon: BookOpen, planned: true },
   { path: "/materials", label: "Материалы", icon: FolderOpen, planned: true },
-  { path: "/drafts", label: "Черновики", icon: FilePenLine, planned: true },
+  { path: "/drafts", label: "Черновики", icon: FilePenLine, planned: false },
   { path: "/submissions", label: "Работы студентов", icon: ClipboardCheck, planned: true },
 ] as const;
 
@@ -55,7 +56,7 @@ export function Workspace() {
   const [settings, setSettings] = useState(false);
   const [dark, setDark] = useState(false);
   const consume = useCallback(() => setLaunch(null), []);
-  const today = anchorDay(teacher?.demo ?? true);
+  const today = anchorDay(teacher?.demo ?? true, teacher?.now);
   const overview = useLessons(today, shiftDay(today, 14), Boolean(teacher));
 
   useEffect(() => { setDark(document.documentElement.dataset.theme === "dark"); }, []);
@@ -143,6 +144,7 @@ export function Workspace() {
         {(teacher || authStatus === "loading") && <>
           {path === "/" && <Overview {...overview} today={today} launch={openAssistant} />}
           {path === "/schedule" && <Suspense fallback={<Skeleton className="page-skeleton" />}><Schedule today={today} teacher={teacher} launch={openAssistant} /></Suspense>}
+          {path === "/drafts" && teacher && <Suspense fallback={<Skeleton className="page-skeleton" />}><LessonWorkspace teacher={teacher} launch={openAssistant} /></Suspense>}
           {selected?.planned && <div className="page-content planned-page">
             <h1>{selected.label}</h1>
             <Card className="planned-card"><IconBox><selected.icon size={24} /></IconBox><h2>Раздел в разработке</h2><Button asChild variant="outline"><Link href="/assistant"><Sparkles size={17} />Открыть ассистента</Link></Button></Card>

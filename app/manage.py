@@ -1,15 +1,14 @@
 import argparse
 import json
 import sqlite3
-from datetime import datetime
 from getpass import getpass
-from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from psycopg.errors import UniqueViolation
 
 from . import postgres
 from .auth import hash_password
+from .clock import lesson_time
 from .db import Database
 from .model import Login
 from .tools.retrieval import index_document
@@ -45,7 +44,7 @@ def load_demo(db: Database, username: str):
             connection.execute(
                 "INSERT OR IGNORE INTO teaching_access VALUES (?, 'demo-db', 'demo-is21')", (teacher["id"],)
             )
-        today = datetime.now(ZoneInfo("Asia/Yakutsk")).date().isoformat()
+        today = lesson_time().date().isoformat()
         connection.execute(
             """INSERT INTO lessons
                VALUES ('demo-join', 'demo-db', 'demo-is21', ?, '09:00', '10:30', 'SQL JOIN', 'практика', 'А-305')

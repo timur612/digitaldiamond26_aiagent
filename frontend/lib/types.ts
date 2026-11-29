@@ -10,6 +10,7 @@ export interface Course extends Scope {
 
 export interface Teacher {
   username: string;
+  now?: string;
   teaching: Course[];
   demo: boolean;
 }
@@ -40,6 +41,12 @@ export interface Source {
   url?: string;
 }
 
+export type SourceLink = Pick<Source, "id" | "citation_id" | "chunk_id" | "title" | "pages" | "headings" | "url">;
+export type DraftKind = "lecture" | "assignment" | "announcement" | "presentation";
+export interface Slide { title: string; body: string; }
+export interface LessonStage extends Slide { minutes: number; }
+export interface LessonPlan { goals: string; stages: LessonStage[]; homework?: string | null; }
+
 export interface ToolCall {
   name: string;
   label: string;
@@ -49,7 +56,7 @@ export interface ToolCall {
 export interface Artifact {
   id: string;
   title: string;
-  kind: "lecture" | "assignment" | "announcement" | "presentation" | "review";
+  kind: DraftKind | "review";
   body?: string;
   status: "pending" | "confirmed" | "cancelled" | "expired";
   dueAt?: string | null;
@@ -102,4 +109,4 @@ export interface Attachment {
   content: string;
 }
 
-export type Action = "schedule" | "prepare" | "materials" | "presentation" | "assignment" | "review";
+export type Action = "schedule" | "prepare" | "materials" | "presentation" | "assignment" | "announcement" | "review";

@@ -1,5 +1,7 @@
+import io
 import json
 import os
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,12 +13,13 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import OperationalError
+from pptx import Presentation
 
 from app.api.http import create_app
 from app.agent.gateway import ModelOutputError
 from app.auth import hash_password
 from app.db import Database
-from app.model import Scope
+from app.model import Scope, SlideDeck
 from app.postgres import grant_course, index_document
 from app.tools.retrieval import set_rag_reader
 from data.pipeline import Engine, ingest_one
@@ -38,6 +41,8 @@ class ScriptedModel:
 
     def generate_structured(self, schema, instructions, data, **kwargs):
         self.draft_data = json.loads(data)
+        if schema is SlideDeck:
+            return schema(slides=[{"title": "Разбор JOIN", "body": "Пример SQL и выводы."}])
         return schema(goals="Учебная цель.", opening="Введение.", explanation="Объяснение.", practice="Упражнение.",
                       summary="Итоги.", homework="Самостоятельная практика.")
 
@@ -53,9 +58,11 @@ class RagAccessTests(unittest.TestCase):
         with connect(dsn) as connection:
             connection.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
         cls.addClassCleanup(cls.drop_schema, dsn, schema)
+        artifact_storage = cls.enterClassContext(TemporaryDirectory())
         cls.enterClassContext(patch.dict(os.environ, {
             "LECTRA_DATABASE_URL": make_conninfo(dsn, options=f"-c search_path={schema_name}"),
             "LECTRA_SEMANTIC_MODEL": "",
+            "LECTRA_ARTIFACT_PATH": artifact_storage,
         }))
         os.environ.pop("LECTRA_DB_PATH", None)
 
@@ -378,3 +385,68 @@ class RagAccessTests(unittest.TestCase):
         self.assertNotIn("result", response.raise_for_status().json())
         with self.db.connect() as connection:
             self.assertEqual(connection.execute("SELECT count(*) AS n FROM drafts").fetchone()["n"], before)
+
+    def make_workspace_draft(self, kind):
+        payload = {"action": "draft", "scope": {"course_id": "db", "group_id": "g1"}, "kind": kind,
+                   "title": "Черновик scopeprobe", "instructions": "Подготовь материал", "lesson_id": "lesson-one"}
+        return self.client.post("/agent", headers=self.alina_headers, json=payload).raise_for_status().json()
+
+    def test_workspace_edits_are_versioned_and_publication_is_idempotent(self):
+        headers = self.alina_headers
+        original = self.make_workspace_draft("lecture")
+        original_id = original["approval_id"]
+        lesson_plan = original["preview"]["lesson_plan"]
+        stages = list(reversed(lesson_plan["stages"]))
+        stages[0] = {**stages[0], "title": "Обсуждение", "minutes": 20}
+        current = self.client.patch(f"/approvals/{original_id}", headers=headers, json={
+            "title": "Обновлённый план", "lesson_plan": {**lesson_plan, "stages": stages},
+        }).raise_for_status().json()
+        current_id = current["approval_id"]
+        self.assertEqual(current["preview"]["draft_version"], 2)
+        self.assertEqual(current["preview"]["draft_id"], original_id)
+        self.assertEqual(current["preview"]["lesson_plan"]["stages"], stages)
+        self.assertIn("Обсуждение (20 мин.)", current["preview"]["body"])
+        self.assertEqual(current["preview"]["sources"], original["preview"]["sources"])
+        history = self.client.get(f"/drafts/{original_id}/versions", headers=headers).raise_for_status().json()["drafts"]
+        self.assertEqual([item["approval_id"] for item in history], [current_id, original_id])
+        self.assertEqual(history[1]["preview"]["lesson_plan"], lesson_plan)
+        self.assertEqual(self.client.get(f"/drafts/{original_id}/versions", headers=self.boris_headers).status_code, 404)
+        listing = self.client.get("/drafts", headers=headers).raise_for_status().json()["drafts"]
+        self.assertIn(current_id, [item["approval_id"] for item in listing])
+        self.assertNotIn(original_id, [item["approval_id"] for item in listing])
+        self.assertEqual(self.client.post(f"/approvals/{original_id}/confirm", headers=headers).status_code, 409)
+        for _ in range(2):
+            confirmed = self.client.post(f"/approvals/{current_id}/confirm", headers=headers).raise_for_status().json()
+            self.assertEqual(confirmed["publication_id"], current_id)
+        with self.db.connect() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) AS n FROM publications WHERE approval_id = %s",
+                                          (current_id,)).fetchone()["n"], 1)
+
+    def test_workspace_exports_an_editable_pptx_for_the_saved_version(self):
+        headers = self.alina_headers
+        original = self.make_workspace_draft("presentation")
+        draft = self.client.patch(f"/approvals/{original['approval_id']}", headers=headers, json={
+            "slides": [{"title": "Редактируемый заголовок", "body": "Редактируемый текст"}],
+        }).raise_for_status().json()
+        approval_id = draft["approval_id"]
+        job_url = f"/approvals/{approval_id}/export"
+        self.assertEqual(self.client.post(job_url, headers=self.boris_headers).status_code, 404)
+        for _ in range(2):
+            self.assertEqual(self.client.post(job_url, headers=headers).status_code, 202)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            status = self.client.get(job_url, headers=headers).raise_for_status().json()["status"]
+            if status in {"succeeded", "failed"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(status, "succeeded")
+        file = self.client.get(f"{job_url}/download", headers=headers).raise_for_status()
+        self.assertIn(".pptx", file.headers["content-disposition"])
+        deck = Presentation(io.BytesIO(file.content))
+        self.assertEqual(deck.slides[0].shapes[0].text, "Редактируемый заголовок")
+        self.assertEqual(deck.slides[0].shapes[1].text, "Редактируемый текст")
+        self.assertIn(self.shared_id, deck.slides[1].shapes[1].text)
+        with self.db.connect() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) AS n FROM jobs WHERE payload ->> 'approval_id' = %s",
+                                          (approval_id,)).fetchone()["n"], 1)
+            self.assertIsNone(conn.execute("SELECT id FROM publications WHERE approval_id = %s", (approval_id,)).fetchone())

@@ -7,6 +7,7 @@ from psycopg.types.json import Json
 
 from . import postgres
 from .db import Conflict, Database, NotFound, PostgresConnection, require_scope
+from .lesson_content import draft_markdown
 from .model import Scope
 from .tools.draft import publish
 from .tools.review import save_review
@@ -22,6 +23,9 @@ def _view(row):
     preview = json.loads(payload) if isinstance(payload, str) else {
         key: value for key, value in payload.items() if not key.startswith("_")
     }
+    if row["action"] == "draft":
+        preview.setdefault("draft_id", row["id"])
+        preview.setdefault("draft_version", 1)
     result = {
         "approval_id": row["id"], "action": row["action"], "status": status,
         "scope": {"course_id": row["course_id"], "group_id": row["group_id"]},
@@ -35,7 +39,7 @@ def _view(row):
     return result
 
 
-def _owned_approval(connection, teacher_id: int, approval_id: str, *, write: bool = False):
+def owned_approval(connection, teacher_id: int, approval_id: str, *, write: bool = False):
     lock = " FOR UPDATE" if write and isinstance(connection, PostgresConnection) else ""
     row = connection.execute(
         "SELECT * FROM approvals WHERE id = ? AND teacher_id = ?" + lock, (approval_id, teacher_id)
@@ -86,8 +90,31 @@ def create_preview(
 
 def get_preview(db: Database, teacher_id: int, approval_id: str):
     with db.connect() as connection:
-        row, _ = _owned_approval(connection, teacher_id, approval_id)
+        row, _ = owned_approval(connection, teacher_id, approval_id)
         return _view(row)
+
+
+def list_drafts(db: Database, teacher_id: int, *, draft_id: str | None = None):
+    with db.connect() as connection:
+        if draft_id:
+            row, _ = owned_approval(connection, teacher_id, draft_id)
+            if row["action"] != "draft" or _view(row)["preview"]["draft_id"] != draft_id:
+                raise NotFound("Черновик не найден")
+        rows = connection.execute(
+            """WITH versions AS (
+                   SELECT a.*, coalesce(a.payload ->> 'draft_id', a.id) AS root_id,
+                          CAST(coalesce(a.payload ->> 'draft_version', '1') AS integer) AS version
+                   FROM approvals a JOIN teaching_access t USING (teacher_id, course_id, group_id)
+                   WHERE a.teacher_id = :teacher_id AND a.action = 'draft'
+               ), latest AS (
+                   SELECT versions.*, max(version) OVER (PARTITION BY root_id) AS last_version FROM versions
+               )
+               SELECT * FROM latest
+               WHERE (:draft_id IS NULL AND version = last_version) OR root_id = :draft_id
+               ORDER BY expires_at DESC, version DESC, id DESC LIMIT 100""",
+            {"teacher_id": teacher_id, "draft_id": draft_id},
+        ).fetchall()
+    return {"drafts": [_view(row) for row in rows]}
 
 
 def require_editable(result: dict):
@@ -95,20 +122,36 @@ def require_editable(result: dict):
         raise Conflict("Изменять можно только открытый черновик")
 
 
-def revise(db: Database, teacher_id: int, approval_id: str, *, body: str | None, due_at: str | None):
+def revise(
+    db: Database, teacher_id: int, approval_id: str, *, edits: dict | None = None,
+    body: str | None = None, due_at: str | None = None,
+):
+    changes = dict(edits or {})
+    if body is not None:
+        changes["body"] = body
+    if due_at is not None:
+        changes["due_at"] = due_at
     with db.connect(write=True) as connection:
-        row, scope = _owned_approval(connection, teacher_id, approval_id, write=True)
+        row, scope = owned_approval(connection, teacher_id, approval_id, write=True)
         current = _view(row)
         require_editable(current)
         payload = current["preview"]
-        if due_at is not None:
-            if payload["kind"] != "assignment":
-                raise Conflict("Срок сдачи относится к заданию")
-            payload.update(due_at=due_at, deadline_origin="teacher")
-        if body is not None:
-            payload["body"] = body
-        payload["draft_version"] = payload.get("draft_version", 1) + 1
-        payload.setdefault("draft_id", approval_id)
+        kind = payload["kind"]
+        if changes.keys() & {"due_at", "rubric"} and kind != "assignment":
+            raise Conflict("Срок сдачи и критерии относятся к заданию")
+        if "event_date" in changes and kind != "announcement":
+            raise Conflict("Дата события относится к объявлению")
+        if "lesson_plan" in changes and kind != "lecture" or "slides" in changes and kind != "presentation":
+            raise Conflict("Содержимое не соответствует виду черновика")
+        if "body" in changes and (payload.get("lesson_plan") or payload.get("slides")):
+            raise Conflict("Измените этапы занятия или слайды в редакторе")
+        if "due_at" in changes:
+            payload["deadline_origin"] = "teacher" if changes["due_at"] else None
+        payload.update(changes)
+        payload["body"] = draft_markdown(payload)
+        if len(payload["body"]) > 16_000:
+            raise Conflict("Черновик не может превышать 16000 символов")
+        payload["draft_version"] += 1
         connection.execute("UPDATE approvals SET status = 'cancelled' WHERE id = ?", (approval_id,))
         return _view(_insert_preview(connection, teacher_id, scope, "draft", payload))
 
@@ -116,7 +159,7 @@ def revise(db: Database, teacher_id: int, approval_id: str, *, body: str | None,
 def decide(db: Database, teacher_id: int, approval_id: str, *, approve: bool):
     new_status = "confirmed" if approve else "cancelled"
     with db.connect(write=True) as connection:
-        row, scope = _owned_approval(connection, teacher_id, approval_id, write=True)
+        row, scope = owned_approval(connection, teacher_id, approval_id, write=True)
         result = _view(row)
         if result["status"] == new_status:
             return result
