@@ -48,7 +48,7 @@ SOURCE_FIELDS = """
     c.id AS chunk_id, d.id AS document_id, d.course_id, d.group_id, d.relative_path,
     d.kind, d.title, c.pages, c.headings, v.version AS document_version,
     CASE WHEN d.kind = 'assignment' THEN v.body ELSE c.content END AS body,
-    a.due_at, f.format
+    c.content AS fragment, a.due_at, f.format
 """
 SOURCE_JOINS = """
     JOIN documents d ON d.id = v.document_id
@@ -66,7 +66,10 @@ SCOPE = """
 
 def source(row: dict):
     result = {key: value for key, value in row.items() if key not in {"rank", "similarity"}}
-    result["id"] = row["document_id"] if row["kind"] == "assignment" else f"chunk-{row['chunk_id']}"
+    if row["fragment"] == row["body"]:
+        del result["fragment"]
+    result["citation_id"] = f"chunk-{row['chunk_id']}"
+    result["id"] = row["document_id"] if row["kind"] == "assignment" else result["citation_id"]
     result["due_at"] = row["due_at"].isoformat() if row["due_at"] else None
     return result
 
@@ -131,14 +134,18 @@ def search(connection, course: str, query: str, limit: int, *, group: str | None
 
 
 def get_source(connection, teacher_id: int, source_id: str):
-    match = re.fullmatch(r"chunk-([0-9]{1,18})", source_id)
+    match = re.fullmatch(r"chunk-([0-9]{1,19})", source_id)
     if match:
-        version_table, condition, key = "document_versions", "c.id = %s", int(match[1])
+        key = int(match[1])
+        if not 0 < key < 2**63:
+            return None
+        version_table, condition = "document_versions", "c.id = %s"
     else:
         version_table, condition, key = "current_document_versions", "d.id = %s", source_id
     row = connection.execute(
-        f"""SELECT {SOURCE_FIELDS}
+        f"""SELECT {SOURCE_FIELDS}, v.id = latest.id AS is_current
             FROM {version_table} v {SOURCE_JOINS}
+            JOIN current_document_versions latest ON latest.document_id = d.id
             WHERE {condition} AND d.archived_at IS NULL AND EXISTS (
                 SELECT 1 FROM course_access ca
                 WHERE ca.user_id = %s AND ca.course_id = d.course_id
@@ -147,4 +154,12 @@ def get_source(connection, teacher_id: int, source_id: str):
             ORDER BY c.ordinal LIMIT 1""",
         (key, teacher_id),
     ).fetchone()
-    return source(row) if row else None
+    if row is None:
+        return None
+    result = source(row)
+    if match:
+        result["body"] = row["fragment"]
+        result.pop("fragment", None)
+    if not result["is_current"]:
+        result["due_at"] = None
+    return result

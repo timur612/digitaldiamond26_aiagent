@@ -7,10 +7,12 @@ from data.embeddings import feature_vector
 
 from .. import postgres
 from ..db import Database, NotFound, PostgresConnection, require_scope
-from ..model import Retrieval, Scope
+from ..model import CourseSource, Retrieval, RetrievalResult, Scope
 
 VECTOR = struct.Struct("<512f")
 MIN_SCORE = 0.24
+NO_EVIDENCE = "В материалах курса не нашлось совпадений. Попробуйте уточнить тему или название."
+SEARCH_UNAVAILABLE = "Поиск по материалам курса временно недоступен."
 
 
 def embed(value: str) -> bytes:
@@ -51,7 +53,7 @@ def retrieval(db: Database, teacher_id: int, request: Retrieval, *, include_rubr
             if include_rubric:
                 for source in sources:
                     source["rubric"] = rubric_json(connection, source)
-        return {"sources": sources}
+        return search_result(sources)
     query = VECTOR.unpack(embed(request.query))
 
     def score(blob: bytes) -> float:
@@ -62,18 +64,23 @@ def retrieval(db: Database, teacher_id: int, request: Retrieval, *, include_rubr
         connection.create_function("similarity", 1, score, deterministic=True)
         rows = connection.execute(
             """WITH scoped AS MATERIALIZED (
-                   SELECT id, kind, title, body, due_at, similarity(embedding) AS score, rubric
+                   SELECT id, course_id, group_id, kind, title, body, due_at, similarity(embedding) AS score, rubric
                    FROM documents
                    WHERE course_id = ? AND group_id = ? AND (? IS NULL OR kind = ?)
                )
                SELECT * FROM scoped WHERE score >= ? ORDER BY score DESC, id LIMIT ?""",
             (request.scope.course_id, request.scope.group_id, request.kind, request.kind, MIN_SCORE, request.limit),
         ).fetchall()
-    sources = [dict(row) for row in rows]
+    sources = [dict(row, citation_id=row["id"]) for row in rows]
     if not include_rubric:
         for source in sources:
             del source["rubric"]
-    return {"sources": sources}
+    return search_result(sources)
+
+
+def search_result(sources: list[dict], *, unavailable: bool = False):
+    empty_status = "unavailable" if unavailable else "no_evidence"
+    return RetrievalResult(status="ok" if sources else empty_status, sources=sources).model_dump(exclude_unset=True)
 
 
 def source_by_id(db: Database, teacher_id: int, source_id: str, *, scope: Scope | None = None):
@@ -83,8 +90,8 @@ def source_by_id(db: Database, teacher_id: int, source_id: str, *, scope: Scope 
             source = rag.get_source(connection, teacher_id, source_id)
             if source is None:
                 raise NotFound("Источник не найден")
-            source["rubric"] = rubric_json(connection, source)
-            return source
+            source["rubric"] = rubric_json(connection, source) if source.pop("is_current") else None
+            return CourseSource.model_validate(source).model_dump(exclude_unset=True)
         query = (
             """SELECT id, documents.course_id, documents.group_id, kind, title, body, rubric, due_at
                FROM documents JOIN teaching_access USING (course_id, group_id)
@@ -97,7 +104,7 @@ def source_by_id(db: Database, teacher_id: int, source_id: str, *, scope: Scope 
         row = connection.execute(query, params).fetchone()
     if row is None:
         raise NotFound("Источник не найден")
-    return dict(row)
+    return CourseSource.model_validate(dict(row, citation_id=row["id"])).model_dump(exclude_unset=True)
 
 
 def rubric_json(connection, source: dict):

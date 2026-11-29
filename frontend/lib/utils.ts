@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import type { Course } from "./types";
+import type { Course, Source } from "./types";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -16,6 +16,10 @@ export function courseTone(id: string) {
 
 export function scopeOf(course: Course) {
   return { course_id: course.course_id, group_id: course.group_id };
+}
+
+export function citationId(source: Source) {
+  return source.citation_id ?? (source.chunk_id ? `chunk-${source.chunk_id}` : source.id);
 }
 
 export function teacherName(username: string) {

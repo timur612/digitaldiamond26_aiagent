@@ -76,6 +76,7 @@ export function formatPayload(
     return { text, lessons };
   }
   if ("sources" in payload) {
+    if (payload.status === "unavailable") return { text: "Поиск по материалам курса временно недоступен." };
     return {
       text: payload.sources.length
         ? payload.sources.map(source => `**${source.title}**\n\n${source.body}`).join("\n\n")
@@ -190,7 +191,8 @@ export async function sendToAgent(
       response.text = [turn.answer || response.text, turn.question || (!turn.result && turn.note)].filter(Boolean).join("\n\n")
         || "Уточните запрос или выберите действие.";
       if (turn.result && turn.action && turn.action in toolNames) {
-        update(tool(toolNames[turn.action as keyof typeof toolNames], "success"));
+        const status = "sources" in turn.result && turn.result.status === "unavailable" ? "error" : "success";
+        update(tool(toolNames[turn.action as keyof typeof toolNames], status));
       }
       response.modelUsed = true;
     }

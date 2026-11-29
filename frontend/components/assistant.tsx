@@ -12,7 +12,7 @@ import { ApiError, api, errorText } from "@/lib/api";
 import { actions, makePrompt, sendToAgent, tool } from "@/lib/assistant";
 import { formatDay } from "@/lib/dates";
 import type { Action, Artifact, Attachment, ChatSession, Course, Lesson, Message, Source, Teacher, ToolCall } from "@/lib/types";
-import { cn, scopeOf, teacherName } from "@/lib/utils";
+import { citationId, cn, scopeOf, teacherName } from "@/lib/utils";
 
 export interface AssistantLaunch { id: string; action: Action; lesson?: Lesson; }
 type ModelStatus = "unchecked" | "connected" | "unavailable";
@@ -366,6 +366,6 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
         </section>
       </div>
     </aside>}
-    {sourcePreview && <SourcePreview source={sourcePreview} onClose={() => setSourcePreview(null)} />}
+    {sourcePreview && <SourcePreview key={citationId(sourcePreview)} source={sourcePreview} onClose={() => setSourcePreview(null)} />}
   </div>;
 }

@@ -31,7 +31,12 @@ export interface Approval {
   };
 }
 
-export type AgentPayload = { lessons: Lesson[] } | { sources: Source[] } | Approval | LessonAnswer;
+export interface RetrievalPayload {
+  status: "ok" | "no_evidence" | "unavailable";
+  sources: Source[];
+}
+
+export type AgentPayload = { lessons: Lesson[] } | RetrievalPayload | Approval | LessonAnswer;
 
 export interface ConversationResponse {
   action?: string;
@@ -106,7 +111,8 @@ export const api = {
   schedule: (start: string, end: string, signal?: AbortSignal) =>
     request<{ lessons: Lesson[] }>("/agent", { action: "schedule", start, end }, signal),
   search: (scope: Scope, query: string, signal?: AbortSignal, kind?: Source["kind"]) =>
-    request<{ sources: Source[] }>("/agent", { action: "retrieval", scope, query, kind }, signal),
+    request<RetrievalPayload>("/agent", { action: "retrieval", scope, query, kind }, signal),
+  source: (id: string, signal?: AbortSignal) => request<Source>(`/sources/${encodeURIComponent(id)}`, undefined, signal),
   run: (payload: AgentRequest, signal: AbortSignal, onTool: (tool: ToolCall) => void) =>
     request<AgentPayload>("/agent", payload, signal, onTool),
   conversation: (approvalId: string | undefined, signal: AbortSignal) =>

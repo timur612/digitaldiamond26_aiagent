@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, ChevronDown, Circle, CircleAlert, Download, ExternalLink, FileText, LoaderCircle, Workflow } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { api, errorText } from "@/lib/api";
 import { toArtifact } from "@/lib/assistant";
 import { TIME_ZONE } from "@/lib/dates";
 import type { AgentResponse, Artifact, Source, ToolCall } from "@/lib/types";
+import { citationId } from "@/lib/utils";
 import { Dialog, ErrorState, IconBox, LessonSummary } from "./shared";
 
 export function Markdown({ children }: { children: string }) {
@@ -53,18 +54,42 @@ function sourceUrl(url: string | undefined) {
 export function SourceLinks({ sources, onOpen }: { sources: Source[]; onOpen: (source: Source) => void }) {
   return <div className="source-links">{sources.map(source => {
     const url = sourceUrl(source.url);
-    const contents = <><FileText size={15} /><span>{source.title}</span>{url && <ExternalLink size={13} />}</>;
+    const id = citationId(source);
+    const location = source.pages?.length ? `стр. ${source.pages.join(", ")}` : source.headings?.at(-1);
+    const contents = <><FileText size={15} /><span>{source.title}{location && ` · ${location}`}</span>{url && <ExternalLink size={13} />}</>;
     return url
-      ? <a key={source.id} className="source-link" href={url} target="_blank" rel="noreferrer">{contents}</a>
-      : <button key={source.id} className="source-link" type="button" onClick={() => onOpen(source)}>{contents}</button>;
+      ? <a key={id} className="source-link" href={url} target="_blank" rel="noreferrer">{contents}</a>
+      : <button key={id} className="source-link" type="button" onClick={() => onOpen(source)}>{contents}</button>;
   })}</div>;
 }
 
 export function SourcePreview({ source, onClose }: { source: Source; onClose: () => void }) {
-  return <Dialog title={source.title} onClose={onClose}><div className="source-body">
-    <span className="muted">{source.kind === "assignment" ? "Задание" : "Учебный материал"}</span>
-    {source.due_at && <p>Срок сдачи — {formatDeadline(source.due_at)}</p>}
-    <Markdown>{source.body}</Markdown>
+  const id = citationId(source);
+  const [result, setResult] = useState<{ fragment: Source } | { error: string }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    api.source(id, controller.signal).then(
+      fragment => { if (!controller.signal.aborted) setResult({ fragment }); },
+      error => { if (!controller.signal.aborted) setResult({ error: errorText(error) }); },
+    );
+    return () => controller.abort();
+  }, [id]);
+
+  const fragment = result && "fragment" in result ? result.fragment : undefined;
+  return <Dialog title={fragment?.title ?? source.title} onClose={onClose}><div className="source-body">
+    {!result && <p className="muted" role="status">Загружаем источник…</p>}
+    {result && "error" in result && <ErrorState message={result.error} />}
+    {fragment && <>
+      <span className="muted">{[
+        fragment.kind === "assignment" ? "Задание" : "Учебный материал",
+        fragment.document_version && `Версия ${fragment.document_version}`,
+        fragment.pages?.length && `стр. ${fragment.pages.join(", ")}`,
+      ].filter(Boolean).join(" · ")}</span>
+      {fragment.relative_path && <p className="muted">{fragment.relative_path}</p>}
+      {Boolean(fragment.headings?.length) && <p className="muted">{fragment.headings?.join(" / ")}</p>}
+      {fragment.due_at && <p>Срок сдачи — {formatDeadline(fragment.due_at)}</p>}
+      <Markdown>{fragment.body}</Markdown>
+    </>}
   </div></Dialog>;
 }
 

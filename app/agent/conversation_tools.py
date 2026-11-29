@@ -1,12 +1,14 @@
 from datetime import date, timedelta
+from sqlite3 import Error as SQLiteError
 from typing import Literal
 
 from langchain_core.tools import tool
 from langgraph.prebuilt import ToolRuntime
+from psycopg import Error as PostgresError
 
 from ..db import Database, NotFound
 from ..model import Draft, Identifier, Retrieval, Scope, Title
-from ..tools.retrieval import retrieval, source_by_id
+from ..tools.retrieval import retrieval, search_result, source_by_id
 from ..tools.schedule import list_lessons
 from .dialogue import deadline_from, normalize, scope_of
 from .state import TurnContext
@@ -118,12 +120,15 @@ def create_conversation_tools(db: Database):
         if error:
             return error
         request = Retrieval(action="retrieval", scope=scope, query=query, limit=max(1, min(top_k, 10)))
-        result = retrieval(db, runtime.context.teacher_id, request, include_rubric=True)
-        return {"status": "ok", "scope": scope, "query": query, **result}
+        try:
+            result = retrieval(db, runtime.context.teacher_id, request, include_rubric=True)
+        except (PostgresError, SQLiteError):
+            result = search_result([], unavailable=True)
+        return {"scope": scope, "query": query, **result}
 
     @tool
     def get_source(runtime: ConversationRuntime, source_id: Identifier) -> dict:
-        """Получить точный текст учебного материала по известному source_id из результатов поиска."""
+        """Получить точный фрагмент учебного материала по citation_id из результатов поиска."""
         active_scope = runtime.state.get("study_context", {}).get("scope")
         if active_scope is None and runtime.state["mentioned_scopes"]:
             return scope_question(mentioned_pairs(runtime))
@@ -132,6 +137,8 @@ def create_conversation_tools(db: Database):
             source = source_by_id(db, runtime.context.teacher_id, source_id, scope=scope)
         except NotFound:
             return {"status": "not_found", "error": "Источник не найден"}
+        except (PostgresError, SQLiteError):
+            return search_result([], unavailable=True)
         result = {"status": "ok", "source": source}
         if active_scope:
             result["scope"] = active_scope

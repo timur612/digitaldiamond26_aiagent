@@ -4,7 +4,7 @@ const SESSION = "lectra_session";
 const demo = () => process.env.LECTRA_DEMO_MODE !== "false";
 const uuid = "(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})";
 const routes: Record<string, RegExp> = {
-  GET: /^me$/,
+  GET: /^(?:me|sources\/[a-z0-9_-]{1,100})$/i,
   POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|conversations(?:/${uuid}/turns)?|approvals/${uuid}/(?:confirm|cancel))$`, "i"),
 };
 

@@ -7,7 +7,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -24,8 +24,9 @@ from ..agent.intent import choose_action, load_examples
 from ..agent.state import TurnContext
 from ..conversations import conversation_turn, create_conversation
 from ..db import Conflict, Database, Forbidden, NotFound, teaching_pairs
-from ..model import AgentRequest, ConversationStart, ConversationTurn, IntentRequest, Login, PreviewRevision
+from ..model import AgentRequest, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision
 from ..tools.draft import revise_text
+from ..tools.retrieval import source_by_id
 
 bearer = HTTPBearer(auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -111,6 +112,15 @@ def create_app(
     def suggest_action(body: IntentRequest):
         action = choose_action(model(), body.text, load_examples())
         return {"action": action or "clarify"}
+
+    @app.get("/sources/{source_id}", response_model=CourseSource, response_model_exclude_unset=True)
+    def get_source(
+        source_id: Annotated[str, Path(min_length=1, max_length=100)],
+        response: Response,
+        teacher: dict = Depends(current_teacher),
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return source_by_id(db, teacher["id"], source_id)
 
     @app.post("/conversations", status_code=201)
     def start_conversation(body: ConversationStart | None = None, teacher: dict = Depends(current_teacher)):

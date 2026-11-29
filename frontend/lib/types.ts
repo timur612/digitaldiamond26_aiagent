@@ -26,9 +26,15 @@ export interface Lesson extends Course {
 
 export interface Source {
   id: string;
+  citation_id?: string;
+  chunk_id?: number | null;
   title: string;
   kind: "lecture" | "assignment";
   body: string;
+  document_version?: number | null;
+  relative_path?: string | null;
+  pages?: number[];
+  headings?: string[];
   due_at?: string | null;
   score?: number;
   url?: string;

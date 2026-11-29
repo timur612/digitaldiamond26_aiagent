@@ -13,7 +13,7 @@ from .. import approvals
 from ..db import Forbidden, require_scope, teaching_pairs
 from ..model import AgentRequest, Draft, Retrieval
 from ..tools.draft import prepare_draft, revise_text
-from ..tools.retrieval import retrieval
+from ..tools.retrieval import NO_EVIDENCE, SEARCH_UNAVAILABLE, retrieval, search_result
 from .conversation_tools import create_conversation_tools
 from .dialogue import deadline_from, scope_matches, scope_of
 from .gateway import ModelOutputError, message_text
@@ -25,6 +25,7 @@ REQUEST = TypeAdapter(AgentRequest)
 MAX_TOOL_ROUNDS = 4
 MAX_HISTORY_TURNS = 2
 MAX_PARALLEL_CALLS = 5
+CITATION = re.compile(r"\[\[source:([^\]\r\n]*)\]\]")
 
 
 def draft_plan(text, draft, clock):
@@ -80,18 +81,52 @@ def tool_data(message):
     return json.loads(message.content)
 
 
+def prompt_source(source, limit):
+    data = dict(source)
+    body = data.pop("fragment", None) or data["body"]
+    return {**data, "body": body[:limit], "truncated": len(body) > limit}
+
+
 def prompt_message(message):
-    if not isinstance(message, ToolMessage) or message.name != "search_course":
+    if not isinstance(message, ToolMessage) or message.name not in {"search_course", "get_source"}:
         return message
     data = tool_data(message)
-    if not data.get("sources"):
+    if sources := data.get("sources"):
+        excerpt_limit = min(2_400, 5_000 // len(sources))
+        data["sources"] = [prompt_source(source, excerpt_limit) for source in sources]
+    elif source := data.get("source"):
+        data["source"] = prompt_source(source, 2_400)
+    else:
         return message
-    excerpt_limit = min(2_400, 5_000 // len(data["sources"]))
-    data["sources"] = [
-        {**source, "body": source["body"][:excerpt_limit], "truncated": len(source["body"]) > excerpt_limit}
-        for source in data["sources"]
-    ]
     return message.model_copy(update={"content": json.dumps(data, ensure_ascii=False)})
+
+
+def turn_sources(outputs, scope):
+    sources = {}
+    unavailable = False
+    for output in outputs:
+        if scope and output.get("scope", scope) != scope:
+            continue
+        unavailable |= output.get("status") == "unavailable"
+        items = [output["source"]] if "source" in output else output.get("sources", [])
+        for source in items:
+            if not scope or (source["course_id"] == scope["course_id"]
+                             and source["group_id"] in (None, scope["group_id"])):
+                sources[source["citation_id"]] = source
+    return search_result(list(sources.values()), unavailable=unavailable)
+
+
+def cited_answer(answer, result):
+    if result["status"] == "unavailable":
+        return SEARCH_UNAVAILABLE, result
+    if result["status"] == "no_evidence":
+        return NO_EVIDENCE, result
+    sources = {source["citation_id"]: source for source in result["sources"]}
+    references = list(dict.fromkeys(value.strip() for value in CITATION.findall(answer)))
+    text = CITATION.sub("", answer).strip()
+    if text and references and all(reference in sources for reference in references):
+        return text, {**result, "sources": [sources[reference] for reference in references]}
+    return "Нашлись материалы по запросу. Откройте источник, чтобы посмотреть фрагмент.", result
 
 
 def context_for(context, pair):
@@ -264,7 +299,8 @@ def create_conversation_graph(db, model, tools, checkpointer):
                 tool_data(message) for message in state["messages"]
                 if isinstance(message, ToolMessage) and message.name == "get_schedule"
             ] if lesson_id else []
-            evidence, question = draft_evidence(db, teacher_id, request, lesson_id, successful, schedule_outputs)
+            searches = [output for output in outputs if output.get("status") in {"ok", "no_evidence"}]
+            evidence, question = draft_evidence(db, teacher_id, request, lesson_id, searches, schedule_outputs)
             if question:
                 response["question"] = question
             else:
@@ -276,25 +312,28 @@ def create_conversation_graph(db, model, tools, checkpointer):
                 update["active_draft_id"] = result["approval_id"]
                 update["active_scope"] = scope_of(result["scope"])
         else:
-            for output in reversed(successful):
+            retrieval_outputs = [output for output in outputs if "sources" in output or "source" in output]
+            display_outputs = retrieval_outputs if retrieval_outputs and CITATION.search(answer) else outputs
+            for output in reversed(display_outputs):
                 if "sources" in output or "source" in output:
-                    sources = output["sources"] if "sources" in output else [output["source"]]
-                    response.update(action="retrieval", result={"sources": sources})
+                    answer, result = cited_answer(answer, turn_sources(retrieval_outputs, context.get("scope")))
+                    response.update(action="retrieval", result=result)
                     break
-                if "lessons" in output:
+                if output.get("status") == "ok" and "lessons" in output:
                     response.update(action="schedule", result={"lessons": output["lessons"]})
                     break
+            if response["action"] != "retrieval" and CITATION.search(answer):
+                answer = ""
             if answer.endswith("?"):
                 response["question"] = answer
             elif question := next((output["question"] for output in reversed(outputs) if "question" in output), None):
                 response["question"] = question
+            elif "result" not in response and any(output.get("status") == "not_found" for output in outputs):
+                response["answer"] = "Источник не найден"
             elif answer:
                 response["answer"] = answer
                 if response["action"] == "clarify" and any("courses" in output for output in successful):
                     response["action"] = "courses"
-                sources = response.get("result", {}).get("sources", [])
-                if sources and not any(source["id"] in answer for source in sources):
-                    response["answer"] += "\n\nМатериалы: " + ", ".join(f"`{source['id']}`" for source in sources) + "."
             elif "result" not in response:
                 response["question"] = "Уточните, что нужно сделать и для какого предмета или группы?"
         display_text = response.get("question") or response.get("answer")

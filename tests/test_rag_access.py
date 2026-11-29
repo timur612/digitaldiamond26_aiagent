@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from psycopg.errors import OperationalError
 
 from app.api.http import create_app
 from app.auth import hash_password
@@ -19,15 +20,20 @@ from app.postgres import grant_course, index_document
 from app.tools.retrieval import set_rag_reader
 from data.pipeline import Engine, ingest_one
 from data.postgres import connect
+from data.rag import insert_chunks
+from data.structure import Fragment
 
 
 class ScriptedModel:
     def converse(self, messages, tools, config):
         if isinstance(messages[-1], HumanMessage):
             self.history = [json.loads(message.content) for message in messages if isinstance(message, ToolMessage)]
-            return AIMessage(content="", tool_calls=[{"name": self.name, "args": self.args, "id": uuid4().hex}])
+            self.pending = iter(self.calls)
+        if call := next(self.pending, None):
+            name, args = call
+            return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": uuid4().hex}])
         result = json.loads(messages[-1].content)
-        return AIMessage(content=result.get("question", result.get("error", "Материалы найдены.")))
+        return AIMessage(content=self.answer or result.get("question", result.get("error", "Материалы найдены.")))
 
 
 class RagAccessTests(unittest.TestCase):
@@ -97,7 +103,10 @@ class RagAccessTests(unittest.TestCase):
         return self.client.post("/conversations", headers=headers).raise_for_status().json()["thread_id"]
 
     def turn(self, headers, thread_id, name, text="Поиск материалов", **args):
-        self.model.name, self.model.args = name, args
+        return self.scripted_turn(headers, thread_id, [(name, args)], text=text)
+
+    def scripted_turn(self, headers, thread_id, calls, *, text="Поиск материалов", answer=None):
+        self.model.calls, self.model.answer = calls, answer
         return self.client.post(f"/conversations/{thread_id}/turns", headers=headers, json={"text": text})
 
     def test_action_search_filters_scope_and_requires_grant(self):
@@ -148,6 +157,95 @@ class RagAccessTests(unittest.TestCase):
             blocked = self.turn(headers, thread, "get_source", source_id=self.shared_id).raise_for_status().json()
             self.assertEqual(blocked["answer"], "Источник не найден")
             self.assertEqual(self.model.history, [])
+            self.assertEqual(self.client.get(f"/sources/{self.shared_id}", headers=headers).status_code, 404)
         finally:
             with self.db.connect(write=True) as connection:
                 grant_course(connection, self.boris, "db", "g2", "ГР-2")
+
+    def test_dialog_validates_and_deduplicates_citations_from_multiple_searches(self):
+        headers = self.alina_headers
+        sources = self.search(headers, "g1").raise_for_status().json()["sources"]
+        assignment = next(row for row in sources if row["id"] == "p1")
+        citation_id = assignment["citation_id"]
+        first = ("search_course", {"course_id": "db", "group": "g1", "query": "scopeprobe"})
+        second = ("search_course", {"course_id": "db", "group": "g1", "query": "irrelevantkeyword qwrstuvxyz"})
+        found = self.scripted_turn(headers, self.thread(headers), [first, first, second],
+                                   answer=f"Задание и материал. [[source:{citation_id}]] [[source:{self.shared_id}]]")
+        body = found.raise_for_status().json()
+        self.assertEqual(body["answer"], "Задание и материал.")
+        self.assertEqual([row["citation_id"] for row in body["result"]["sources"]], [citation_id, self.shared_id])
+
+        incorrect = self.scripted_turn(headers, self.thread(headers), [first],
+                                       answer="Выдуманные сведения. [[source:chunk-999999]]")
+        body = incorrect.raise_for_status().json()
+        self.assertNotIn("Выдуманные сведения", body["answer"])
+        self.assertCountEqual([row["citation_id"] for row in body["result"]["sources"]], [citation_id, self.shared_id])
+
+    def test_no_evidence_and_search_failure_have_distinct_responses(self):
+        headers = self.alina_headers
+        search = ("search_course", {"course_id": "db", "group": "g1", "query": "irrelevantkeyword qwrstuvxyz"})
+        response = self.scripted_turn(headers, self.thread(headers), [search], answer="Выдуманный результат.")
+        missing = response.raise_for_status().json()
+        self.assertEqual(missing["result"], {"status": "no_evidence", "sources": []})
+        self.assertIn("не нашлось совпадений", missing["answer"])
+
+        with patch("data.rag.search", side_effect=OperationalError("simulated search failure")):
+            response = self.scripted_turn(headers, self.thread(headers), [search], answer="Выдуманный результат.")
+            unavailable = response.raise_for_status().json()
+            self.assertEqual(unavailable["result"], {"status": "unavailable", "sources": []})
+            self.assertIn("временно недоступен", unavailable["answer"])
+            self.assertEqual(self.search(headers, "g1").status_code, 503)
+
+    def test_citation_endpoint_opens_exact_fragment_and_checks_access(self):
+        headers = self.alina_headers
+        with self.db.connect(write=True) as connection:
+            document = connection.execute(
+                "INSERT INTO documents (course_id, group_id, kind, title) VALUES ('db', 'g1', 'assignment', 'Отчёт') RETURNING id"
+            ).fetchone()["id"]
+            connection.execute("INSERT INTO assignments (id, due_at) VALUES (%s, '2026-12-06 18:00:00+09')", (document,))
+            first_version = connection.execute(
+                """INSERT INTO document_versions (document_id, version, pipeline_revision, body)
+                   VALUES (%s, 1, 'test', 'Полное исходное задание') RETURNING id""", (document,),
+            ).fetchone()["id"]
+            parts = [Fragment(content="Цитируемый фрагмент.", headings=("Требования",), pages=(3, 4))]
+            first_chunk = insert_chunks(connection, first_version, "Отчёт", parts)[0][0]
+            next_version = connection.execute(
+                """INSERT INTO document_versions (document_id, version, pipeline_revision, body)
+                   VALUES (%s, 2, 'test', 'Полное обновлённое задание') RETURNING id""", (document,),
+            ).fetchone()["id"]
+            insert_chunks(connection, next_version, "Отчёт", [Fragment(content="Новый фрагмент.", headings=(), pages=(5,))])
+
+        url = f"/sources/chunk-{first_chunk}"
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.get(url, headers=self.boris_headers).status_code, 404)
+        fragment = self.client.get(url, headers=headers).raise_for_status().json()
+        self.assertEqual(fragment["body"], "Цитируемый фрагмент.")
+        self.assertEqual(fragment["document_version"], 1)
+        self.assertEqual(fragment["pages"], [3, 4])
+        self.assertEqual(fragment["headings"], ["Требования"])
+        self.assertIsNone(fragment["due_at"])
+        latest = self.client.get(f"/sources/{document}", headers=headers).raise_for_status().json()
+        self.assertEqual(latest["body"], "Полное обновлённое задание")
+        self.assertEqual(latest["document_version"], 2)
+        self.assertIsNotNone(latest["due_at"])
+
+    def test_reimport_keeps_an_old_citation_open(self):
+        headers = self.alina_headers
+        request = {"action": "retrieval", "scope": {"course_id": "algo", "group_id": "g1"}, "query": "reimportprobe"}
+        with TemporaryDirectory() as root:
+            material = Path(root) / "notes.md"
+            archive = Path(root) / "archive"
+            engine = Engine()
+            with connect(self.db.dsn, autocommit=True) as connection:
+                material.write_text("# reimportprobe\n\nИсходная формулировка.", encoding="utf-8")
+                ingest_one(connection, engine, "algo", material.name, material, archive)
+                before = self.client.post("/agent", headers=headers, json=request).raise_for_status().json()["sources"][0]
+                material.write_text("# reimportprobe\n\nУточнённая формулировка.", encoding="utf-8")
+                ingest_one(connection, engine, "algo", material.name, material, archive)
+                after = self.client.post("/agent", headers=headers, json=request).raise_for_status().json()["sources"][0]
+
+        self.assertNotEqual(before["citation_id"], after["citation_id"])
+        self.assertEqual(after["document_version"], 2)
+        old = self.client.get(f"/sources/{before['citation_id']}", headers=headers).raise_for_status().json()
+        self.assertEqual(old["document_version"], 1)
+        self.assertIn("Исходная формулировка.", old["body"])

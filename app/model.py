@@ -61,6 +61,32 @@ class Retrieval(Input):
     limit: int = Field(default=5, ge=1, le=20)
 
 
+class CourseSource(Input):
+    id: str
+    citation_id: str
+    title: str
+    kind: Literal["lecture", "assignment"]
+    body: str
+    fragment: str | None = None
+    course_id: str | None = None
+    group_id: str | None = None
+    document_id: str | None = None
+    document_version: int | None = None
+    chunk_id: int | None = None
+    pages: list[int] = Field(default_factory=list)
+    headings: list[str] = Field(default_factory=list)
+    relative_path: str | None = None
+    format: str | None = None
+    due_at: str | None = None
+    rubric: str | None = None
+    score: float | None = None
+
+
+class RetrievalResult(Input):
+    status: Literal["ok", "no_evidence", "unavailable"]
+    sources: list[CourseSource]
+
+
 class Review(Input):
     action: Literal["review"]
     scope: Scope
