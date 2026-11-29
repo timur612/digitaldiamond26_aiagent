@@ -7,7 +7,7 @@ from data.embeddings import feature_vector
 
 from .. import postgres
 from ..db import Database, NotFound, PostgresConnection, require_scope
-from ..model import Retrieval
+from ..model import Retrieval, Scope
 
 VECTOR = struct.Struct("<512f")
 MIN_SCORE = 0.24
@@ -15,6 +15,17 @@ MIN_SCORE = 0.24
 
 def embed(value: str) -> bytes:
     return VECTOR.pack(*feature_vector(value))
+
+
+def set_rag_reader(connection: PostgresConnection, teacher_id: int, scope: Scope | None):
+    # The role and identity last only for this read transaction.
+    connection.execute("SET LOCAL ROLE lectra_rag_reader")
+    connection.execute(
+        """SELECT set_config('lectra.teacher_id', %s, true),
+                  set_config('lectra.course_id', %s, true),
+                  set_config('lectra.group_id', %s, true)""",
+        (str(teacher_id), scope.course_id if scope else "", scope.group_id if scope else ""),
+    )
 
 
 def index_document(
@@ -34,6 +45,7 @@ def retrieval(db: Database, teacher_id: int, request: Retrieval, *, include_rubr
     if db.dsn:
         with db.connect() as connection:
             require_scope(connection, teacher_id, request.scope)
+            set_rag_reader(connection, teacher_id, request.scope)
             sources = rag.search(connection, request.scope.course_id, request.query, request.limit,
                                  group=request.scope.group_id, kind=request.kind)
             if include_rubric:
@@ -64,20 +76,25 @@ def retrieval(db: Database, teacher_id: int, request: Retrieval, *, include_rubr
     return {"sources": sources}
 
 
-def source_by_id(db: Database, teacher_id: int, source_id: str):
+def source_by_id(db: Database, teacher_id: int, source_id: str, *, scope: Scope | None = None):
     with db.connect() as connection:
         if db.dsn:
+            set_rag_reader(connection, teacher_id, scope)
             source = rag.get_source(connection, teacher_id, source_id)
             if source is None:
                 raise NotFound("Источник не найден")
             source["rubric"] = rubric_json(connection, source)
             return source
-        row = connection.execute(
+        query = (
             """SELECT id, documents.course_id, documents.group_id, kind, title, body, rubric, due_at
                FROM documents JOIN teaching_access USING (course_id, group_id)
-               WHERE teaching_access.teacher_id = ? AND id = ?""",
-            (teacher_id, source_id),
-        ).fetchone()
+               WHERE teaching_access.teacher_id = ? AND id = ?"""
+        )
+        params = (teacher_id, source_id)
+        if scope is not None:
+            query += " AND documents.course_id = ? AND documents.group_id = ?"
+            params += (scope.course_id, scope.group_id)
+        row = connection.execute(query, params).fetchone()
     if row is None:
         raise NotFound("Источник не найден")
     return dict(row)

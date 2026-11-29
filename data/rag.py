@@ -139,7 +139,7 @@ def get_source(connection, teacher_id: int, source_id: str):
     row = connection.execute(
         f"""SELECT {SOURCE_FIELDS}
             FROM {version_table} v {SOURCE_JOINS}
-            WHERE {condition} AND EXISTS (
+            WHERE {condition} AND d.archived_at IS NULL AND EXISTS (
                 SELECT 1 FROM course_access ca
                 WHERE ca.user_id = %s AND ca.course_id = d.course_id
                   AND (d.group_id IS NULL OR ca.group_id = d.group_id)

@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS document_versions (
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (document_id, version)
 );
-CREATE OR REPLACE VIEW current_document_versions AS
+CREATE OR REPLACE VIEW current_document_versions WITH (security_invoker = true) AS
     SELECT DISTINCT ON (document_id) *
     FROM document_versions ORDER BY document_id, version DESC;
 
@@ -321,3 +321,86 @@ CREATE OR REPLACE VIEW teachers AS
 CREATE OR REPLACE VIEW study_groups AS SELECT id, name FROM groups;
 CREATE OR REPLACE VIEW teaching_access AS
     SELECT user_id AS teacher_id, course_id, group_id FROM course_access;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lectra_rag_reader') THEN
+        BEGIN
+            CREATE ROLE lectra_rag_reader NOLOGIN NOINHERIT;
+        EXCEPTION WHEN duplicate_object OR unique_violation THEN
+            NULL;
+        END;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_roles WHERE rolname = 'lectra_rag_reader'
+          AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolinherit)
+    ) THEN
+        RAISE EXCEPTION 'lectra_rag_reader must be a restricted NOLOGIN NOINHERIT role';
+    END IF;
+    IF NOT pg_has_role(session_user, 'lectra_rag_reader', 'SET') THEN
+        EXECUTE format('GRANT lectra_rag_reader TO %I WITH INHERIT FALSE, SET TRUE', session_user);
+    END IF;
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO lectra_rag_reader', current_schema());
+END
+$$;
+
+GRANT SELECT ON course_access, documents, document_versions, current_document_versions, chunks, embeddings,
+    assignments, rubric_versions, rubric_criteria TO lectra_rag_reader;
+GRANT SELECT (id, format) ON files TO lectra_rag_reader;
+
+ALTER TABLE course_access ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON course_access;
+CREATE POLICY rag_read ON course_access FOR SELECT TO lectra_rag_reader
+    USING (
+        user_id = nullif(current_setting('lectra.teacher_id', true), '')::bigint
+        AND (nullif(current_setting('lectra.course_id', true), '') IS NULL
+             OR course_id = current_setting('lectra.course_id', true))
+        AND (nullif(current_setting('lectra.group_id', true), '') IS NULL
+             OR group_id = current_setting('lectra.group_id', true))
+    );
+
+ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON documents;
+CREATE POLICY rag_read ON documents FOR SELECT TO lectra_rag_reader USING (
+    archived_at IS NULL
+    AND EXISTS (
+        SELECT 1 FROM course_access ca
+        WHERE ca.course_id = documents.course_id
+          AND (documents.group_id IS NULL OR ca.group_id = documents.group_id)
+    )
+);
+
+ALTER TABLE document_versions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON document_versions;
+CREATE POLICY rag_read ON document_versions FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM documents d WHERE d.id = document_versions.document_id));
+
+ALTER TABLE chunks ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON chunks;
+CREATE POLICY rag_read ON chunks FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM document_versions v WHERE v.id = chunks.document_version_id));
+
+ALTER TABLE embeddings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON embeddings;
+CREATE POLICY rag_read ON embeddings FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM chunks c WHERE c.id = embeddings.chunk_id));
+
+ALTER TABLE files ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON files;
+CREATE POLICY rag_read ON files FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM document_versions v WHERE v.file_id = files.id));
+
+ALTER TABLE assignments ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON assignments;
+CREATE POLICY rag_read ON assignments FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM documents d WHERE d.id = assignments.id));
+
+ALTER TABLE rubric_versions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON rubric_versions;
+CREATE POLICY rag_read ON rubric_versions FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM assignments a WHERE a.id = rubric_versions.assignment_id));
+
+ALTER TABLE rubric_criteria ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON rubric_criteria;
+CREATE POLICY rag_read ON rubric_criteria FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM rubric_versions r WHERE r.id = rubric_criteria.rubric_version_id));

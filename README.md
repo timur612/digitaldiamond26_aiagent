@@ -16,6 +16,8 @@ python -m uvicorn app.main:app --reload
 
 API и импорт материалов используют `LECTRA_DATABASE_URL`. Для мокового стенда переменная `LECTRA_DB_PATH` переключает API на отдельный файл SQLite. Клиент GigaChat по умолчанию использует `http://localhost:8080/v1`. Для конкурсного шлюза установите `LLM_BASE_URL=https://contest.ctai.dev/v1` и задайте выданный `API_KEY`. Расписание, поиск и подтверждение готового предпросмотра доступны независимо от шлюза.
 
+При первом запуске `init-db` создаёт роль PostgreSQL `lectra_rag_reader`. Для этого пользователю из `LECTRA_DATABASE_URL` нужны права `CREATEROLE`. Если роли назначает администратор, ему достаточно заранее выполнить `CREATE ROLE lectra_rag_reader NOLOGIN NOINHERIT` и `GRANT lectra_rag_reader TO <пользователь_БД> WITH INHERIT FALSE, SET TRUE`. API переключается на эту роль на время транзакции поиска или открытия источника. RLS учитывает права преподавателя и выбранную пару курса и группы. CLI импорта использует права владельца схемы.
+
 Откройте [Swagger UI](http://127.0.0.1:8000/docs). Вызовите `POST /auth/login` с полями `username` и `password`, затем вставьте `access_token` в **Authorize**. `GET /me` вернёт доступные пары предметов и групп. `POST /auth/logout` завершит текущую сессию.
 
 `POST /agent` принимает одно из четырёх действий. В примерах используется область `{"course_id":"demo-db","group_id":"demo-is21"}`.
@@ -57,6 +59,8 @@ python -m app.manage grant-course teacher database is21 --group-name "ИС-21"
 Фрагмент собирается из соседних блоков одного раздела. Если длинный абзац требуется разделить, пайплайн сначала ищет границу предложения. Команда `ingest` пересобирает активный индекс при смене ревизии обработки.
 
 `python -m data.pipeline watch` проверяет новые и изменённые файлы каждые пять секунд. `ingest` и `watch` принимают `--root` и `--store`; каталог архива указывается вне дерева входных файлов. PDF с текстовым слоем, Markdown и UTF-8 TXT работают с базовыми зависимостями. Для сканированных страниц установите `docling` и Tesseract с языками `rus`, `eng`, затем повторите импорт с `--ocr`. Docling также обрабатывает DOCX, PPTX, EPUB, HTML, XLSX и изображения. [Форматы Docling](https://docling-project.github.io/docling/usage/supported_formats/).
+
+Для проверки поиска и RLS задайте `LECTRA_TEST_DATABASE_URL` для тестовой базы PostgreSQL и запустите `python -m unittest discover -s tests -p test_rag_access.py`. Тесты поднимают API в отдельной временной схеме и используют ответы модели из тестового сценария.
 
 ## Проверка на моковой базе
 

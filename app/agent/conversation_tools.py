@@ -5,7 +5,7 @@ from langchain_core.tools import tool
 from langgraph.prebuilt import ToolRuntime
 
 from ..db import Database, NotFound
-from ..model import Draft, Identifier, Retrieval, Title
+from ..model import Draft, Identifier, Retrieval, Scope, Title
 from ..tools.retrieval import retrieval, source_by_id
 from ..tools.schedule import list_lessons
 from .dialogue import deadline_from, normalize, scope_of
@@ -24,19 +24,26 @@ def matching_pairs(pairs, course_id=None, group=None):
     ]
 
 
-def select_scope(runtime: ConversationRuntime, course_id: str, group: str | None):
+def scope_question(pairs):
+    names = ", ".join(f"{pair['course']} · {pair['study_group']}" for pair in pairs)
+    return {"status": "clarify", "question": f"Какую дисциплину и группу выбрать ({names})?"}
+
+
+def mentioned_pairs(runtime: ConversationRuntime):
     mentioned = runtime.state["mentioned_scopes"]
-    pairs = [pair for pair in runtime.state["allowed_pairs"] if not mentioned or scope_of(pair) in mentioned]
+    return [pair for pair in runtime.state["allowed_pairs"] if not mentioned or scope_of(pair) in mentioned]
+
+
+def select_scope(runtime: ConversationRuntime, course_id: str, group: str | None):
+    matches = matching_pairs(mentioned_pairs(runtime), course_id, group)
     active = runtime.state.get("study_context", {}).get("scope")
-    if len(pairs) > 1 and active is None:
-        names = ", ".join(f"{pair['course']} · {pair['study_group']}" for pair in pairs)
-        return None, {"status": "clarify", "question": f"Какую дисциплину и группу выбрать ({names})?"}
-    matches = matching_pairs(pairs, course_id, group)
     scopes = [scope_of(pair) for pair in matches]
     if active in scopes:
         return active, None
     if len(scopes) == 1:
         return scopes[0], None
+    if matches:
+        return None, scope_question(matches)
     return None, {"status": "error", "error": "Доступная пара курса и группы не найдена"}
 
 
@@ -117,12 +124,18 @@ def create_conversation_tools(db: Database):
     @tool
     def get_source(runtime: ConversationRuntime, source_id: Identifier) -> dict:
         """Получить точный текст учебного материала по известному source_id из результатов поиска."""
+        active_scope = runtime.state.get("study_context", {}).get("scope")
+        if active_scope is None and runtime.state["mentioned_scopes"]:
+            return scope_question(mentioned_pairs(runtime))
+        scope = Scope.model_validate(active_scope) if active_scope else None
         try:
-            source = source_by_id(db, runtime.context.teacher_id, source_id)
+            source = source_by_id(db, runtime.context.teacher_id, source_id, scope=scope)
         except NotFound:
             return {"status": "not_found", "error": "Источник не найден"}
         result = {"status": "ok", "source": source}
-        if source["group_id"] is not None:
+        if active_scope:
+            result["scope"] = active_scope
+        elif source["group_id"] is not None:
             result["scope"] = scope_of(source)
         return result
 
