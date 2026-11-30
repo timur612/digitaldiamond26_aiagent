@@ -11,7 +11,7 @@ from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
 
-MODEL = "ai-sage/GigaChat3-10B-A1.8B"
+MODEL = "GigaChat/GigaChat-4-37B-A3"
 CONTEST_HOST = "contest.ctai.dev"
 Structured = TypeVar("Structured", bound=BaseModel)
 
