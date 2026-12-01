@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, FileText, LoaderCircle, Upload } from "lucide-react";
+import { CheckCircle2, Download, FileText, LoaderCircle, Upload } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, errorText, type Material, type MaterialMetadata } from "@/lib/api";
 import { formatDay } from "@/lib/dates";
@@ -17,7 +17,13 @@ const types: Record<string, string> = {
   calendar_plan: "Календарный план", curriculum: "Учебный план", syllabus: "Рабочая программа",
   educational_program: "Образовательная программа", reference: "Справочный материал", dataset: "Набор данных",
 };
-const fileTypes = ".pdf,.pptx,.docx,.txt";
+const fileTypes = ".pdf,.pptx,.docx,.txt,.xlsx";
+const materialStatus = {
+  indexed: "добавлен в поиск и проиндексирован в Qdrant.",
+  pending: "сохранён. Индексация в Qdrant ожидает повтора.",
+  searchable: "добавлен в поиск.",
+  no_text: "сохранён. Текст для поиска не найден.",
+};
 
 export function MaterialsWorkspace({ teacher }: { teacher: Teacher }) {
   const [selectedCourse, setCourse] = useState(teacher.teaching[0]?.course_id ?? "");
@@ -52,7 +58,10 @@ function MaterialCatalog({ scope }: { scope: Course }) {
   const [showForm, setShowForm] = useState(false);
   const [saved, setSaved] = useState<Material>();
   const [preview, setPreview] = useState<Material>();
+  const [exporting, setExporting] = useState<string>();
+  const [exportError, setExportError] = useState<string>();
   const { course_id, group_id } = scope;
+  const pending = data?.materials.some(item => item.index_status === "pending") ?? false;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,6 +72,17 @@ function MaterialCatalog({ scope }: { scope: Course }) {
     return () => controller.abort();
   }, [course_id, group_id, revision]);
 
+  useEffect(() => {
+    if (!pending) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      api.materials({ course_id, group_id }, controller.signal).then(result => {
+        if (!controller.signal.aborted) setData(result);
+      }).catch(() => {});
+    }, 4000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [course_id, group_id, pending]);
+
   function onUploaded(material: Material) {
     setData(current => current && {
       ...current, materials: [material, ...current.materials.filter(item => item.id !== material.id)],
@@ -71,6 +91,25 @@ function MaterialCatalog({ scope }: { scope: Course }) {
     setShowForm(false);
   }
 
+  async function downloadPlan(material: Material) {
+    setExportError(undefined);
+    setExporting(material.id);
+    try {
+      const file = await api.calendarPlan(scope, material.id);
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${material.filename?.replace(/\.xlsx$/i, "") ?? "calendar-plan"}.ics`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) {
+      setExportError(errorText(reason));
+    } finally {
+      setExporting(undefined);
+    }
+  }
+
+  const currentSaved = data?.materials.find(item => item.id === saved?.id) ?? saved;
   return <>
     <div className="materials-toolbar">
       {data && <span className="muted">{data.materials.length} в каталоге</span>}
@@ -78,9 +117,10 @@ function MaterialCatalog({ scope }: { scope: Course }) {
         <Upload size={17} />Загрузить материал
       </Button>
     </div>
-    {saved && <p className="materials-success" role="status"><CheckCircle2 size={18} />
-      {saved.citation_id ? `«${saved.title}» добавлен в поиск.` : `«${saved.title}» сохранён. Текст для поиска не найден.`}
+    {currentSaved && <p className="materials-success" role="status"><CheckCircle2 size={18} />
+      «{currentSaved.title}» {materialStatus[currentSaved.index_status]}
     </p>}
+    {exportError && <ErrorState message={exportError} />}
     {error && <ErrorState message={error} retry={() => { setError(undefined); retry(value => value + 1); }} />}
     {!data && !error && <Skeleton className="context-skeleton" />}
     {data?.materials.length === 0 && <Card className="materials-empty">
@@ -101,9 +141,16 @@ function MaterialCatalog({ scope }: { scope: Course }) {
           {!!item.manifest.topic_tags?.length && <div className="material-tags">
             {item.manifest.topic_tags.map(tag => <span key={tag}>{tag}</span>)}
           </div>}
+          {item.index_status === "pending" && <span className="muted">Ожидает индексации в Qdrant</span>}
         </div>
         <span className="material-format">{item.format.toUpperCase()}</span>
-        {item.citation_id && <Button variant="outline" size="sm" onClick={() => setPreview(item)}>Открыть фрагмент</Button>}
+        <div className="material-row-actions">
+          {item.manifest.type === "calendar_plan" && item.format === "xlsx" && <Button variant="outline" size="sm"
+            disabled={Boolean(exporting)} onClick={() => void downloadPlan(item)}>
+            {exporting === item.id ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать .ics
+          </Button>}
+          {item.citation_id && <Button variant="outline" size="sm" onClick={() => setPreview(item)}>Открыть фрагмент</Button>}
+        </div>
       </li>)}
     </ul>}
     {showForm && data && <MaterialForm scope={scope} limit={data.max_file_mb}
@@ -124,6 +171,7 @@ function MaterialForm({ scope, limit, defaults, close, onUploaded }: {
   const [id] = useState(() => crypto.randomUUID());
   const [file, setFile] = useState<File>();
   const [title, setTitle] = useState("");
+  const [type, setType] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -131,8 +179,12 @@ function MaterialForm({ scope, limit, defaults, close, onUploaded }: {
     event.preventDefault();
     if (!file || pending) return;
     setError(undefined);
-    if (!/\.(pdf|pptx|docx|txt)$/i.test(file.name)) {
-      setError("Выберите файл PDF, PPTX, DOCX или TXT.");
+    if (!/\.(pdf|pptx|docx|txt|xlsx)$/i.test(file.name)) {
+      setError("Выберите PDF, PPTX, DOCX, TXT или XLSX для календарного плана.");
+      return;
+    }
+    if (/\.xlsx$/i.test(file.name) && type !== "calendar_plan") {
+      setError("Для XLSX выберите тип «Календарный план».");
       return;
     }
     if (!file.size || file.size > limit * 1024 * 1024) {
@@ -174,13 +226,14 @@ function MaterialForm({ scope, limit, defaults, close, onUploaded }: {
           const next = event.target.files?.[0];
           setFile(next);
           setError(undefined);
+          if (next && /\.xlsx$/i.test(next.name)) setType("calendar_plan");
           if (next && (!title || title === file?.name.replace(/\.[^.]+$/, ""))) {
             setTitle(next.name.replace(/\.[^.]+$/, "").slice(0, 200));
           }
-        }} /><small>PDF, PPTX, DOCX, TXT · до {limit} МБ</small></label>
+        }} /><small>PDF, PPTX, DOCX, TXT, XLSX для плана · до {limit} МБ</small></label>
         <label>Название<input name="title" value={title} onChange={event => setTitle(event.target.value)} maxLength={200} required /></label>
         <div className="material-fields">
-          <label>Тип материала<Select name="type" required defaultValue="">
+          <label>Тип материала<Select name="type" required value={type} onChange={event => setType(event.target.value)}>
             <option value="" disabled>Выберите тип</option>
             {Object.entries(types).map(([type, label]) => <option value={type} key={type}>{label}</option>)}
           </Select></label>

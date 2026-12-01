@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS lessons (
     FOREIGN KEY (course_id, group_id) REFERENCES course_offerings(course_id, group_id)
 );
 CREATE INDEX IF NOT EXISTS lessons_scope_idx ON lessons(course_id, group_id, day, start_time);
+CREATE TABLE IF NOT EXISTS lesson_cancellations (
+    lesson_id text PRIMARY KEY REFERENCES lessons(id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS files (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -140,6 +143,18 @@ BEGIN
 END $$;
 CREATE INDEX IF NOT EXISTS chunks_fts_ru_idx ON chunks USING gin (fts_ru);
 CREATE INDEX IF NOT EXISTS chunks_fts_en_idx ON chunks USING gin (fts_en);
+CREATE TABLE IF NOT EXISTS material_vector_jobs (
+    version_id bigint PRIMARY KEY REFERENCES document_versions(id) ON DELETE CASCADE,
+    indexed_at timestamptz,
+    retry_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS material_vector_pending_idx ON material_vector_jobs(retry_at)
+    WHERE indexed_at IS NULL;
+INSERT INTO material_vector_jobs (version_id)
+SELECT v.id FROM current_document_versions v JOIN documents d ON d.id = v.document_id
+WHERE left(d.relative_path, 8) = 'uploads/' AND d.archived_at IS NULL
+  AND EXISTS (SELECT 1 FROM chunks c WHERE c.document_version_id = v.id)
+ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS embeddings (
     chunk_id bigint NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
     model text NOT NULL,
@@ -394,7 +409,7 @@ BEGIN
 END
 $$;
 
-GRANT SELECT ON course_access, documents, document_versions, current_document_versions, chunks, embeddings,
+GRANT SELECT ON course_access, documents, document_versions, current_document_versions, chunks, embeddings, material_vector_jobs,
     assignments, rubric_versions, rubric_criteria, lessons, chunk_parents, rag_index_namespace TO lectra_rag_reader;
 GRANT SELECT (id, format) ON files TO lectra_rag_reader;
 
@@ -435,6 +450,11 @@ ALTER TABLE chunks ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rag_read ON chunks;
 CREATE POLICY rag_read ON chunks FOR SELECT TO lectra_rag_reader
     USING (EXISTS (SELECT 1 FROM document_versions v WHERE v.id = chunks.document_version_id));
+
+ALTER TABLE material_vector_jobs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON material_vector_jobs;
+CREATE POLICY rag_read ON material_vector_jobs FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM document_versions v WHERE v.id = material_vector_jobs.version_id));
 
 ALTER TABLE chunk_parents ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rag_read ON chunk_parents;

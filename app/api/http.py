@@ -21,24 +21,27 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from data.pipeline import max_file_mb
+from data.vector_index import enabled as vector_index_enabled
 
-from .. import approvals, auth, exports
+from .. import approvals, auth, exports, material_index
 from ..agent.actions import create_action_graph
 from ..agent.conversation import create_conversation_graph
 from ..agent.gateway import LLM, ModelError
 from ..agent.intent import choose_action, load_examples
 from ..agent.state import TurnContext
 from ..clock import lesson_time
+from ..calendar_export import export_plan
 from ..conversations import conversation_turn, create_conversation
 from ..db import Conflict, Database, Forbidden, NotFound, teaching_pairs
 from ..materials import InvalidMaterial, MaterialInput, list_materials, upload_material
 from ..model import (
-    AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision, Scope,
+    AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, LessonFields,
+    Login, NewLesson, PreviewRevision, Scope,
 )
 from ..tools.draft import revise_content
 from ..tools.retrieval import source_by_id
 from ..tools.review import lesson_assignments
-from ..tools.schedule import get_lesson, list_lessons
+from ..tools.schedule import add_lesson, cancel_lesson, edit_lesson, get_lesson, list_lessons
 
 bearer = HTTPBearer(auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -95,13 +98,17 @@ def create_app(
         with storage as checkpointer:
             app.state.conversation_graph = create_conversation_graph(db, model, graph, checkpointer)
             stop = Event()
-            worker = Thread(target=exports.run_export_worker, args=(db, stop), daemon=True, name="pptx-worker")
-            worker.start()
+            workers = [Thread(target=exports.run_export_worker, args=(db, stop), daemon=True, name="pptx-worker")]
+            if db.dsn and vector_index_enabled():
+                workers.append(Thread(target=material_index.run_worker, args=(db, stop), daemon=True, name="qdrant-worker"))
+            for worker in workers:
+                worker.start()
             try:
                 yield
             finally:
                 stop.set()
-                worker.join(timeout=6)
+                for worker in workers:
+                    worker.join(timeout=6)
 
     app = FastAPI(title="Lectra AI", lifespan=lifespan)
 
@@ -151,6 +158,16 @@ def create_app(
     @app.get("/materials")
     def materials(scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
         return list_materials(db, teacher["id"], scope)
+
+    @app.get("/materials/{document_id}/calendar")
+    def calendar_plan(document_id: PathID, scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
+        try:
+            data = export_plan(db, teacher["id"], scope, document_id)
+        except InvalidMaterial as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return Response(data, media_type="text/calendar",
+                        headers={"Content-Disposition": 'attachment; filename="calendar-plan.ics"',
+                                 "Cache-Control": "no-store"})
 
     @app.post("/materials", status_code=201)
     async def add_material(request: Request, teacher: dict = Depends(current_teacher)):
@@ -228,6 +245,17 @@ def create_app(
             raise Forbidden("Нет доступа к дисциплине")
         return {"lessons": list_lessons(db, teacher["id"], course_id=course_id)}
 
+    @app.post("/lessons", status_code=201)
+    def create_schedule_lesson(body: NewLesson, teacher: dict = Depends(current_teacher)):
+        return add_lesson(db, teacher["id"], body)
+
+    @app.patch("/lessons/{lesson_id}")
+    def update_schedule_lesson(lesson_id: PathID, body: LessonFields, teacher: dict = Depends(current_teacher)):
+        return edit_lesson(db, teacher["id"], lesson_id, body)
+
+    @app.delete("/lessons/{lesson_id}", status_code=204)
+    def cancel_schedule_lesson(lesson_id: PathID, teacher: dict = Depends(current_teacher)):
+        cancel_lesson(db, teacher["id"], lesson_id)
     @app.get("/lessons/{lesson_id}/drafts")
     def lesson_drafts(lesson_id: PathID, teacher: dict = Depends(current_teacher)):
         lesson = get_lesson(db, teacher["id"], lesson_id)

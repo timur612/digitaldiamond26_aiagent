@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS lessons (
     day TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL,
     title TEXT NOT NULL, kind TEXT NOT NULL, room TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS lesson_cancellations (
+    lesson_id TEXT PRIMARY KEY REFERENCES lessons(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
     course_id TEXT NOT NULL REFERENCES courses(id),

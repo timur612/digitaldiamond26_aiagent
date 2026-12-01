@@ -60,7 +60,7 @@ def manifest_files(folder, manifest):
         if row["type"] != "calendar_plan" or path.suffix.lower() != ".xlsx":
             continue
         for block in xlsx_blocks(path, calendar=True):
-            if block.kind == "calendar_event" and "lesson_day" in block.locations[0]:
+            if block.kind == "calendar_event" and {"lesson_day", "lesson_number"} <= block.locations[0].keys():
                 location = block.locations[0]
                 key = (location["lesson_kind"], location["lesson_number"])
                 if key in days and days[key] != location["lesson_day"]:

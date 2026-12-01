@@ -17,14 +17,16 @@ from pydantic import Field, HttpUrl, StringConstraints, field_validator
 from data.pipeline import (
     DOCUMENT_TYPES, Engine, file_revision, index_semantics, max_file_mb, snapshot, store_version,
 )
+from data import vector_index
 from data.postgres import BASE
 from data.structure import Block, chunk_groups
 
 from .db import Database, require_scope
+from .material_index import index_material
 from .model import Identifier, Scope, Title
 from .tools.retrieval import embed, set_rag_reader
 
-EXTENSIONS = {".pdf", ".pptx", ".docx", ".txt"}
+EXTENSIONS = {".pdf", ".pptx", ".docx", ".txt", ".xlsx"}
 NUMBER = Annotated[int, Field(ge=1)]
 MANIFEST_TEXT = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
@@ -71,9 +73,10 @@ PG_MATERIALS = """
            coalesce(v.structured->'manifest'->>'path', d.relative_path) AS filename,
            ltrim(f.format, '.') AS format, d.taught_on,
            (SELECT 'chunk-' || id FROM chunks WHERE document_version_id = v.id ORDER BY ordinal LIMIT 1) AS citation_id,
-           v.created_at
+           v.created_at, j.indexed_at, j.version_id AS index_job
     FROM current_document_versions v JOIN documents d ON d.id = v.document_id
     JOIN files f ON f.id = v.file_id
+    LEFT JOIN material_vector_jobs j ON j.version_id = v.id
     WHERE d.course_id = %s AND (d.group_id IS NULL OR d.group_id = %s) AND d.archived_at IS NULL
 """
 SQLITE_MATERIALS = """
@@ -90,6 +93,10 @@ def material_record(row):
     result.pop("created_at", None)
     if isinstance(result["manifest"], str):
         result["manifest"] = json.loads(result["manifest"])
+    indexed = result.pop("indexed_at", None)
+    queued = result.pop("index_job", None)
+    result["index_status"] = ("no_text" if not result["citation_id"] else "indexed" if indexed else
+                              "pending" if queued and vector_index.enabled() else "searchable")
     return result
 
 
@@ -155,7 +162,9 @@ def upload_material(db: Database, teacher_id: int, data: MaterialInput, filename
     name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
     suffix = Path(name).suffix.lower()
     if suffix not in EXTENSIONS:
-        raise InvalidMaterial("Выберите файл PDF, PPTX, DOCX или TXT.")
+        raise InvalidMaterial("Выберите PDF, PPTX, DOCX, TXT или XLSX для календарного плана.")
+    if suffix == ".xlsx" and data.type != "calendar_plan":
+        raise InvalidMaterial("Для XLSX выберите тип «Календарный план».")
     if len(name) > 255 or any(ord(char) < 32 for char in name):
         raise InvalidMaterial("Укажите допустимое имя файла длиной до 255 символов.")
 
@@ -192,6 +201,14 @@ def upload_material(db: Database, teacher_id: int, data: MaterialInput, filename
                 _, version_id = store_version(connection, scope.course_id, relative, path, digest, archive,
                                               signature, revision, parsed, metadata, allow_empty=True)
                 index_semantics(connection, version_id)
+                if fragments:
+                    connection.execute(
+                        """INSERT INTO material_vector_jobs (version_id, retry_at)
+                           VALUES (%s, now() + interval '1 minute') ON CONFLICT DO NOTHING""", (version_id,),
+                    )
                 row = connection.execute(PG_MATERIALS + " AND v.id = %s",
                                          (scope.course_id, scope.group_id, version_id)).fetchone()
-    return material_record(row)
+    result = material_record(row)
+    if result["index_status"] == "pending" and index_material(db, version_id):
+        result["index_status"] = "indexed"
+    return result

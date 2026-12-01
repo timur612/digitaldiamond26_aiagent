@@ -82,8 +82,11 @@ export interface Material {
   format: string;
   version: number;
   taught_on: string | null;
+  index_status: "indexed" | "pending" | "searchable" | "no_text";
   manifest: Partial<Omit<MaterialMetadata, "group_id">> & { path?: string; group?: string };
 }
+
+export type LessonFields = Pick<Lesson, "day" | "start_time" | "end_time" | "title" | "kind" | "room">;
 
 export type AgentPayload = { lessons: Lesson[] }
   | { courses: { id: string; name: string; groups: { id: string; name: string }[] }[] }
@@ -146,14 +149,20 @@ async function request<T>(
     cache: "no-store",
     signal,
   });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null) as { detail?: string | { msg: string }[] } | null;
-    const detail = error?.detail;
-    throw new ApiError(response.status, typeof detail === "string" ? detail : detail?.map(item => item.msg).join(". ") || "Не удалось выполнить запрос");
-  }
+  if (!response.ok) throw await responseError(response);
   if (response.status === 204) return undefined as T;
   if (response.headers.get("content-type")?.includes("text/event-stream")) return readEvents<T>(response, onTool);
   return response.json() as Promise<T>;
+}
+
+async function responseError(response: Response) {
+  const error = await response.json().catch(() => null) as { detail?: string | { msg: string }[] } | null;
+  const detail = error?.detail;
+  return new ApiError(response.status, typeof detail === "string" ? detail : detail?.map(item => item.msg).join(". ") || "Не удалось выполнить запрос");
+}
+
+function scopeQuery(scope: Scope) {
+  return new URLSearchParams({ course_id: scope.course_id, group_id: scope.group_id });
 }
 
 export const api = {
@@ -163,16 +172,26 @@ export const api = {
   logout: () => request<void>("/auth/logout", {}),
   schedule: (start: string, end: string, signal?: AbortSignal) =>
     request<{ lessons: Lesson[] }>("/agent", { action: "schedule", start, end }, signal),
+  addLesson: (fields: LessonFields, scope: Scope) =>
+    request<Lesson>("/lessons", { ...fields, scope: { course_id: scope.course_id, group_id: scope.group_id } }),
+  editLesson: (id: string, fields: LessonFields) =>
+    request<Lesson>(`/lessons/${encodeURIComponent(id)}`, fields, undefined, undefined, "PATCH"),
+  cancelLesson: (id: string) => request<void>(`/lessons/${encodeURIComponent(id)}`, undefined, undefined, undefined, "DELETE"),
   search: (scope: Scope, query: string, signal?: AbortSignal, kind?: Source["kind"]) =>
     request<RetrievalPayload>("/agent", { action: "retrieval", scope, query, kind }, signal),
   source: (id: string, signal?: AbortSignal) => request<Source>(`/sources/${encodeURIComponent(id)}`, undefined, signal),
   materials: (scope: Scope, signal?: AbortSignal) =>
-    request<{ materials: Material[]; max_file_mb: number }>(`/materials?${new URLSearchParams({ course_id: scope.course_id, group_id: scope.group_id })}`, undefined, signal),
+    request<{ materials: Material[]; max_file_mb: number }>(`/materials?${scopeQuery(scope)}`, undefined, signal),
   uploadMaterial: (file: File, metadata: MaterialMetadata) => {
     const body = new FormData();
     body.set("file", file);
     body.set("metadata", JSON.stringify(metadata));
     return request<Material>("/materials", body);
+  },
+  calendarPlan: async (scope: Scope, id: string) => {
+    const response = await fetch(`${API}/materials/${encodeURIComponent(id)}/calendar?${scopeQuery(scope)}`, { cache: "no-store" });
+    if (!response.ok) throw await responseError(response);
+    return response.blob();
   },
   run: (payload: AgentRequest, signal: AbortSignal, onTool: (tool: ToolCall) => void) =>
     request<AgentPayload>("/agent", payload, signal, onTool),

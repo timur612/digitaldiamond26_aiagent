@@ -255,6 +255,10 @@ svg { flex: none; }
 .segmented button:hover { color: var(--accent); }
 .segmented button.selected { background: var(--surface); border-color: var(--line); color: var(--accent); }
 .calendar-card { overflow: hidden; }
+.schedule-actions, .schedule-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.schedule-actions { justify-content: flex-end; }
+.schedule-editor-actions > .material-actions { margin-left: auto; }
+.schedule-remove { color: var(--red); }
 .calendar-controls { display: flex; flex-wrap: wrap; gap: 10px 15px; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid var(--line); }
 .date-controls, .date-arrows, .calendar-filters { display: flex; gap: 7px; align-items: center; }
 .date-controls { flex-wrap: wrap; }
@@ -448,6 +452,7 @@ svg { flex: none; }
 .material-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .material-tags span, .material-format { background: var(--subtle); border-radius: 6px; padding: 3px 7px; color: var(--muted); font-size: .73rem; }
 .material-format { font-weight: 650; }
+.material-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .material-form, .material-form fieldset { display: grid; gap: 12px; min-width: 0; }
 .material-form { padding: 16px; }
 .material-form fieldset { margin: 0; border: 0; padding: 0; }

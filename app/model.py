@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -40,6 +40,25 @@ class Schedule(Input):
         if not 0 <= (self.end - self.start).days <= 90:
             raise ValueError("Укажите период от 1 до 91 дня")
         return self
+
+
+class LessonFields(Input):
+    day: date
+    title: Title
+    kind: Identifier
+    start_time: time
+    end_time: time
+    room: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+
+    @model_validator(mode="after")
+    def validate_time(self):
+        if self.start_time.tzinfo or self.end_time.tzinfo or self.end_time <= self.start_time:
+            raise ValueError("Укажите местное время. Окончание должно быть позже начала.")
+        return self
+
+
+class NewLesson(LessonFields):
+    scope: Scope
 
 
 class Retrieval(Input):

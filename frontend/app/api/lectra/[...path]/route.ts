@@ -5,9 +5,10 @@ const demo = () => process.env.LECTRA_DEMO_MODE !== "false";
 const uuid = "(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})";
 const id = "[a-z0-9_-]{1,100}";
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(?:me|materials|sources/${id}|courses/${id}/lessons|lessons/${id}/(?:drafts|reviews)|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
-  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|materials|conversations(?:/${uuid}/turns)?|lessons/${id}/drafts/${uuid}|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
-  PATCH: new RegExp(`^approvals/${uuid}$`, "i"),
+  GET: new RegExp(`^(?:me|materials(?:/${id}/calendar)?|sources/${id}|courses/${id}/lessons|lessons/${id}/(?:drafts|reviews)|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
+  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|materials|conversations(?:/${uuid}/turns)?|lessons(?:/${id}/drafts/${uuid})?|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
+  PATCH: new RegExp(`^(?:approvals/${uuid}|lessons/${id})$`, "i"),
+  DELETE: new RegExp(`^lessons/${id}$`, "i"),
 };
 
 type Context = { params: Promise<{ path: string[] }> };
@@ -30,7 +31,7 @@ async function forward(request: NextRequest, context: Context) {
   if (!login && !token) return NextResponse.json({ detail: "Требуется вход" }, { status: 401 });
 
   const base = (process.env.LECTRA_API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
-  const target = path === "auth/demo" ? "auth/login" : path + (path === "materials" ? request.nextUrl.search : "");
+  const target = path === "auth/demo" ? "auth/login" : path + (path.startsWith("materials") ? request.nextUrl.search : "");
   const upload = path === "materials" && request.method === "POST";
 
   try {
@@ -83,3 +84,4 @@ async function forward(request: NextRequest, context: Context) {
 export const GET = forward;
 export const POST = forward;
 export const PATCH = forward;
+export const DELETE = forward;

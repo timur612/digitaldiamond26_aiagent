@@ -196,6 +196,48 @@ class RagAccessTests(unittest.TestCase):
         self.assertIn("Формула", original["body"])
         self.assertEqual(original["relative_path"], "entropy.txt")
 
+    def test_upload_indexes_qdrant_immediately_and_retries_after_failure(self):
+        from qdrant_client import QdrantClient
+
+        from app.material_index import index_material
+        from data.rag import vector_index_for
+        from data.structure import approximate_tokens
+
+        client = QdrantClient(":memory:")
+        self.addCleanup(client.close)
+        metadata = {"course_id": "db", "group_id": "g1", "id": "vector-upload", "title": "Vector upload",
+                    "type": "lecture_notes", "education_level": "master", "language": "en"}
+
+        def upload(content):
+            return self.client.post("/materials", headers=self.alina_headers, data={"metadata": json.dumps(metadata)},
+                                    files={"file": ("vector.txt", content)}).raise_for_status().json()
+
+        with patch.dict(os.environ, {"LECTRA_QDRANT_URL": "http://qdrant.test"}), \
+                patch("data.vector_index.qdrant_client", return_value=client), \
+                patch("data.vector_index.token_count", side_effect=approximate_tokens), \
+                patch("data.vector_index.encode", side_effect=lambda inputs: [[1.0] + [0.0] * 1023 for _ in inputs]):
+            first = upload(b"Version one includes a full sentence.")
+            self.assertEqual(first["index_status"], "indexed")
+            with patch("app.material_index.vector_index_for", side_effect=RuntimeError("Qdrant offline")), \
+                    self.assertLogs("app.material_index", level="ERROR"):
+                second = upload(b"Version two includes another sentence.")
+            self.assertEqual(second["index_status"], "pending")
+            with self.db.connect() as connection:
+                index = vector_index_for(connection)
+                chunks = connection.execute(
+                    """SELECT c.id, c.parent_id, c.document_version_id FROM chunks c
+                       JOIN document_versions v ON v.id = c.document_version_id
+                       WHERE v.document_id = %s ORDER BY v.version""", (second["id"],),
+                ).fetchall()
+            self.assertEqual(len(chunks), 2)
+            self.assertTrue(all(chunk["parent_id"] for chunk in chunks))
+            first_point, second_point = (index.point_id(f"chunk:{chunk['id']}") for chunk in chunks)
+            self.assertEqual(len(client.retrieve(index.collection, [first_point, second_point])), 1)
+            self.assertTrue(index_material(self.db, chunks[1]["document_version_id"]))
+            self.assertEqual(len(client.retrieve(index.collection, [first_point, second_point])), 2)
+            catalog = self.client.get("/materials?course_id=db&group_id=g1", headers=self.alina_headers).raise_for_status().json()
+            self.assertEqual(next(row for row in catalog["materials"] if row["id"] == second["id"])["index_status"], "indexed")
+
     def test_hybrid_expands_parent_and_filters_future_before_indexing(self):
         from qdrant_client import QdrantClient
 

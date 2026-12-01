@@ -148,7 +148,7 @@ export function Workspace() {
         {!teacher && authStatus === "ready" && <Login authError={authError} retry={retryAuth} onLogin={profile => { setAuthError(null); setTeacher(profile); }} />}
         {(teacher || authStatus === "loading") && <>
           {path === "/" && <Overview {...overview} today={today} launch={openAssistant} />}
-          {path === "/schedule" && <Suspense fallback={<Skeleton className="page-skeleton" />}><Schedule today={today} teacher={teacher} launch={openAssistant} /></Suspense>}
+          {path === "/schedule" && <Suspense fallback={<Skeleton className="page-skeleton" />}><Schedule today={today} teacher={teacher} launch={openAssistant} onChange={overview.retry} /></Suspense>}
           {path === "/courses" && teacher && <Suspense fallback={<Skeleton className="page-skeleton" />}><CoursesWorkspace teacher={teacher} /></Suspense>}
           {path === "/materials" && (teacher ? <MaterialsWorkspace key={teacher.username} teacher={teacher} /> : <Skeleton className="page-skeleton" />)}
           {path === "/assistant" && !teacher && <Skeleton className="page-skeleton" />}

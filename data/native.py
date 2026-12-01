@@ -74,7 +74,11 @@ def calendar_day(value):
         return value.date()
     if isinstance(value, date):
         return value
-    return datetime.strptime(str(value).strip(), "%d.%m.%Y").date()
+    value = str(value).strip()
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return datetime.strptime(value, "%d.%m.%Y").date()
 
 
 def calendar_blocks(sheet):
@@ -93,11 +97,14 @@ def calendar_blocks(sheet):
             if not title:
                 continue
             start, end = columns.split(":")
-            location = {"sheet": sheet.title, "row": number,
+            location = {"sheet": sheet.title, "row": number, "lesson_kind": kind,
+                        "lesson_time": time, "lesson_title": title, "lesson_hours": hours,
+                        "assessment": assessment,
                         "ranges": [f"A{number}:B{number}", f"{start}{number}:{end}{number}", f"K{number}"]}
             if match := re.match(rf"{kind}\s*№?\s*(\d+)", title, re.IGNORECASE):
-                location |= {"lesson_kind": kind, "lesson_number": int(match[1]),
-                             "lesson_day": calendar_day(row[offset]).isoformat()}
+                location["lesson_number"] = int(match[1])
+            if day:
+                location["lesson_day"] = calendar_day(row[offset]).isoformat()
             text = (f"Неделя: {week} | Период: {period} | Вид: {kind}\n"
                     f"Дата: {day} | Время: {time} | Академические часы: {hours} | Тема: {title}\n"
                     f"Текущий контроль: {assessment}")
