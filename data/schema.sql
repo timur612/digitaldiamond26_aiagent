@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_scope_idx ON documents(course_id, group_id, kind)
     WHERE archived_at IS NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS taught_on date;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS lesson_id text REFERENCES lessons(id) ON DELETE SET NULL;
 CREATE TABLE IF NOT EXISTS document_versions (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     document_id text NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -96,6 +98,21 @@ CREATE OR REPLACE VIEW current_document_versions WITH (security_invoker = true) 
     SELECT DISTINCT ON (document_id) *
     FROM document_versions ORDER BY document_id, version DESC;
 
+CREATE TABLE IF NOT EXISTS chunk_parents (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    document_version_id bigint NOT NULL REFERENCES document_versions(id) ON DELETE CASCADE,
+    content text NOT NULL CHECK (length(btrim(content)) > 0),
+    pages integer[] NOT NULL DEFAULT '{}',
+    headings text[] NOT NULL DEFAULT '{}',
+    provenance jsonb NOT NULL DEFAULT '{}'::jsonb,
+    UNIQUE (document_version_id, id)
+);
+CREATE TABLE IF NOT EXISTS rag_index_namespace (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    id uuid NOT NULL DEFAULT gen_random_uuid()
+);
+INSERT INTO rag_index_namespace DEFAULT VALUES ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS chunks (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     document_version_id bigint NOT NULL REFERENCES document_versions(id) ON DELETE CASCADE,
@@ -109,6 +126,18 @@ CREATE TABLE IF NOT EXISTS chunks (
     fts_en tsvector GENERATED ALWAYS AS (to_tsvector('pg_catalog.english', context)) STORED,
     UNIQUE (document_version_id, ordinal)
 );
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS parent_id bigint;
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS search_length integer
+    GENERATED ALWAYS AS (regexp_count(context, '[[:alnum:]]+')) STORED;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'chunks'::regclass
+                   AND conname = 'chunks_parent_fk') THEN
+        ALTER TABLE chunks ADD CONSTRAINT chunks_parent_fk
+            FOREIGN KEY (document_version_id, parent_id)
+            REFERENCES chunk_parents(document_version_id, id);
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS chunks_fts_ru_idx ON chunks USING gin (fts_ru);
 CREATE INDEX IF NOT EXISTS chunks_fts_en_idx ON chunks USING gin (fts_en);
 CREATE TABLE IF NOT EXISTS embeddings (
@@ -237,6 +266,12 @@ CREATE TABLE IF NOT EXISTS draft_lessons (
     lesson_id text NOT NULL REFERENCES lessons(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS draft_lessons_lesson_idx ON draft_lessons(lesson_id);
+UPDATE documents d SET lesson_id = link.lesson_id
+FROM document_versions v
+JOIN publications p ON p.document_version_id = v.id
+JOIN draft_versions dv ON dv.id = p.approval_id
+JOIN draft_lessons link ON link.draft_id = dv.draft_id
+WHERE d.id = v.document_id AND d.lesson_id IS DISTINCT FROM link.lesson_id;
 CREATE TABLE IF NOT EXISTS idempotency_records (
     operation text NOT NULL,
     key text NOT NULL,
@@ -360,7 +395,7 @@ END
 $$;
 
 GRANT SELECT ON course_access, documents, document_versions, current_document_versions, chunks, embeddings,
-    assignments, rubric_versions, rubric_criteria TO lectra_rag_reader;
+    assignments, rubric_versions, rubric_criteria, lessons, chunk_parents, rag_index_namespace TO lectra_rag_reader;
 GRANT SELECT (id, format) ON files TO lectra_rag_reader;
 
 ALTER TABLE course_access ENABLE ROW LEVEL SECURITY;
@@ -385,6 +420,12 @@ CREATE POLICY rag_read ON documents FOR SELECT TO lectra_rag_reader USING (
     )
 );
 
+ALTER TABLE lessons ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON lessons;
+CREATE POLICY rag_read ON lessons FOR SELECT TO lectra_rag_reader USING (
+    EXISTS (SELECT 1 FROM course_access ca WHERE ca.course_id = lessons.course_id AND ca.group_id = lessons.group_id)
+);
+
 ALTER TABLE document_versions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rag_read ON document_versions;
 CREATE POLICY rag_read ON document_versions FOR SELECT TO lectra_rag_reader
@@ -394,6 +435,11 @@ ALTER TABLE chunks ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rag_read ON chunks;
 CREATE POLICY rag_read ON chunks FOR SELECT TO lectra_rag_reader
     USING (EXISTS (SELECT 1 FROM document_versions v WHERE v.id = chunks.document_version_id));
+
+ALTER TABLE chunk_parents ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rag_read ON chunk_parents;
+CREATE POLICY rag_read ON chunk_parents FOR SELECT TO lectra_rag_reader
+    USING (EXISTS (SELECT 1 FROM document_versions v WHERE v.id = chunk_parents.document_version_id));
 
 ALTER TABLE embeddings ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rag_read ON embeddings;

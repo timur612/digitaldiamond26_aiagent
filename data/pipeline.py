@@ -13,6 +13,7 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import replace
+from datetime import date
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -20,19 +21,68 @@ if not __package__:
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
 
+from data import vector_index
 from data.embeddings import semantic_model
+from data.native import docx_blocks, pptx_blocks, xlsx_blocks
 from data.postgres import BASE, connect, database_url, initialize
-from data.rag import insert_chunks, insert_semantic, search
-from data.structure import chunk_blocks, markdown_blocks, render_blocks
+from data.rag import active_versions, backfill_parents, insert_chunks, insert_semantic, search, vector_index_for
+from data.structure import approximate_tokens, chunk_groups, markdown_blocks, render_blocks
 
 FORMATS = {".pdf", ".docx", ".pptx", ".epub", ".md", ".txt", ".html", ".htm",
            ".xlsx", ".png", ".jpg", ".jpeg", ".tiff", ".tif"}
+DOCUMENT_TYPES = {
+    "slides", "lecture", "lecture_notes", "seminar", "research_paper", "journal_issue",
+    "textbook", "methodology", "calendar_plan", "curriculum", "syllabus", "assignment",
+    "rubric", "educational_program", "reference", "dataset",
+}
 LOG = logging.getLogger("course-rag")
+
+
+def manifest_files(folder, manifest):
+    catalog = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    course = catalog["course_id"]
+    documents = {}
+    seen = set()
+    for row in catalog["documents"]:
+        path = (folder / row["path"]).resolve()
+        if not path.is_relative_to(folder) or path in documents or row["id"] in seen:
+            raise ValueError(f"Invalid or duplicate manifest entry: {row['path']}")
+        if row.get("classification_source") != "human" or row.get("type") not in DOCUMENT_TYPES:
+            raise ValueError(f"Explicit document type required: {row['path']}")
+        if path.suffix.lower() not in FORMATS or row.get("format", path.suffix[1:].lower()) != path.suffix[1:].lower():
+            raise ValueError(f"Unsupported manifest format: {row['path']}")
+        if not path.is_file():
+            raise ValueError(f"Missing manifest file: {row['path']}")
+        documents[path] = row
+        seen.add(row["id"])
+    days = {}
+    for path, row in documents.items():
+        if row["type"] != "calendar_plan" or path.suffix.lower() != ".xlsx":
+            continue
+        for block in xlsx_blocks(path, calendar=True):
+            if block.kind == "calendar_event" and "lesson_day" in block.locations[0]:
+                location = block.locations[0]
+                key = (location["lesson_kind"], location["lesson_number"])
+                if key in days and days[key] != location["lesson_day"]:
+                    raise ValueError(f"Conflicting calendar dates for {key}")
+                days[key] = location["lesson_day"]
+    for path, row in documents.items():
+        dates = [days.get((kind, row[field])) for kind, field in (("Семинар", "seminar"), ("Лекция", "lecture"))
+                 if isinstance(row.get(field), int)]
+        taught_on = row.get("taught_on") or (max(dates) if dates and all(dates) else None)
+        metadata = {**{key: value for key, value in catalog.items() if key != "documents"}, **row,
+                    "course_title": catalog.get("course_title", course),
+                    "group": row.get("group", catalog.get("group")), "taught_on": taught_on}
+        yield course, path.relative_to(folder).as_posix(), path, metadata
 
 
 def files_by_course(root):
     for course in sorted(root.iterdir()):
         if not course.is_dir() or course.is_symlink() or course.name.startswith("."):
+            continue
+        manifest = course / "manifest.json"
+        if manifest.is_file():
+            yield from manifest_files(course, manifest)
             continue
         for path in sorted(course.rglob("*")):
             relative = path.relative_to(course)
@@ -41,7 +91,7 @@ def files_by_course(root):
             if path.is_symlink() or any(p.is_symlink() for p in path.parents if root in p.parents):
                 continue
             if path.is_file():
-                yield course.name, relative.as_posix(), path
+                yield course.name, relative.as_posix(), path, {}
 
 
 def signature(path):
@@ -49,10 +99,14 @@ def signature(path):
     return stat.st_size, stat.st_mtime_ns, stat.st_ino
 
 
+def max_file_mb():
+    return int(os.getenv("MAX_FILE_MB", "200"))
+
+
 def snapshot(path, store):
     """Archive by SHA-256, rejecting files that change while being copied."""
     before = signature(path)
-    limit = int(os.getenv("MAX_FILE_MB", "200")) * 1024 * 1024
+    limit = max_file_mb() * 1024 * 1024
     if not 0 < before[0] <= limit:
         raise ValueError("Empty file or exceeds MAX_FILE_MB")
     store.mkdir(parents=True, exist_ok=True)
@@ -82,32 +136,42 @@ def snapshot(path, store):
 
 
 class Engine:
-    def __init__(self, *, ocr=False):
+    def __init__(self, *, ocr=False, use_tokenizer=True):
         self.ocr = ocr
+        self.use_tokenizer = use_tokenizer
+        self.count = vector_index.token_count if use_tokenizer else approximate_tokens
         self._converter = None
 
     def revision(self, suffix):
-        default = "text-structure-v2" if suffix in {".md", ".txt"} else (
-            "pdf-layout-v2" if suffix == ".pdf" and not self.ocr else "docling-structure-v2"
-        )
+        parser = suffix[1:] if suffix in {".md", ".txt", ".docx", ".pptx", ".xlsx"} or (
+            suffix == ".pdf" and not self.ocr
+        ) else "docling"
+        tokens = vector_index.MODEL_REVISION[:8] if self.use_tokenizer and vector_index.enabled() else "approx"
+        default = f"{parser}-parent-child-v1-{tokens}"
         return os.getenv("PIPELINE_REVISION") or default
 
-    def parse(self, path):
+    def parse(self, path, document_type=""):
         suffix = path.suffix.lower()
+        document_type = document_type or ("slides" if suffix == ".pptx" else "")
+        options = {"document_type": document_type, "count": self.count}
         if suffix in {".txt", ".md"}:
             blocks = list(markdown_blocks(path.read_text(encoding="utf-8-sig")))
-            return render_blocks(blocks), {}, list(chunk_blocks(blocks))
+            return render_blocks(blocks), {}, list(chunk_groups(blocks, **options))
+        if suffix in {".docx", ".pptx", ".xlsx"}:
+            loader = {".docx": docx_blocks, ".pptx": pptx_blocks, ".xlsx": xlsx_blocks}[suffix]
+            blocks = list(loader(path, calendar=document_type == "calendar_plan") if suffix == ".xlsx" else loader(path))
+            return render_blocks(blocks), {}, list(chunk_groups(blocks, **options))
         if suffix == ".pdf" and not self.ocr:
             from data.pdf_layout import read_pdf
 
-            body, metadata, fragments = read_pdf(path)
+            body, metadata, fragments = read_pdf(path, **options)
             missing = metadata["pages_without_text"]
             if missing and fragments:
                 LOG.warning("PDF pages without text: %s. Run with --ocr to include scanned pages.", missing)
             return body, metadata, fragments
-        return self.parse_with_docling(path)
+        return self.parse_with_docling(path, **options)
 
-    def parse_with_docling(self, path):
+    def parse_with_docling(self, path, **options):
         try:
             from docling.chunking import HierarchicalChunker
             from docling.datamodel.base_models import InputFormat
@@ -131,7 +195,7 @@ class Engine:
             pages = tuple(sorted({p.page_no for item in chunk.meta.doc_items for p in (item.prov or [])}))
             provenance = chunk.meta.model_dump(mode="json")
             blocks = (replace(block, pages=pages, locations=(provenance,)) for block in markdown_blocks(chunk.text))
-            fragments.extend(chunk_blocks(blocks, initial_headings=chunk.meta.headings or ()))
+            fragments.extend(chunk_groups(blocks, initial_headings=chunk.meta.headings or (), **options))
         return document.export_to_markdown().replace("\x00", ""), document.export_to_dict(), fragments
 
 
@@ -149,18 +213,27 @@ def matches(version, digest, revision):
     return version and version["sha256"] == digest and version["pipeline_revision"] == revision
 
 
-def store_version(connection, course, relative, path, digest, archive, sig, revision, parsed):
-    title = path.stem
+def store_version(connection, course, relative, path, digest, archive, sig, revision, parsed, metadata, *, allow_empty=False):
+    title = metadata.get("title") or path.stem
+    group = metadata.get("group")
+    kind = "assignment" if metadata.get("type") == "assignment" else "lecture"
+    taught_on = metadata.get("taught_on")
     body, structured, fragments = parsed
-    if not fragments:
+    if metadata:
+        structured = {**structured, "manifest": metadata}
+    if not fragments and not allow_empty:
         raise ValueError("No indexable text. For scanned PDFs, retry with --ocr.")
     with connection.transaction():
         connection.execute("INSERT INTO courses (id, name) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                           (course, course))
+                           (course, metadata.get("course_title", course)))
+        if group:
+            connection.execute("INSERT INTO groups (id, name) VALUES (%s, %s) ON CONFLICT DO NOTHING", (group, group))
+            connection.execute("INSERT INTO course_offerings (course_id, group_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                               (course, group))
         connection.execute(
-            """INSERT INTO documents (course_id, kind, title, relative_path)
-               VALUES (%s, 'lecture', %s, %s) ON CONFLICT (course_id, relative_path) DO NOTHING""",
-            (course, title, relative),
+            """INSERT INTO documents (course_id, group_id, kind, title, relative_path, taught_on)
+               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (course_id, relative_path) DO NOTHING""",
+            (course, group, kind, title, relative, taught_on),
         )
         doc = connection.execute(
             "SELECT id FROM documents WHERE course_id = %s AND relative_path = %s FOR UPDATE",
@@ -186,20 +259,24 @@ def store_version(connection, course, relative, path, digest, archive, sig, revi
             (doc["id"], previous["version"] + 1 if previous else 1, file_id, revision, body, Jsonb(structured)),
         ).fetchone()
         insert_chunks(connection, version["id"], title, fragments)
-        connection.execute("UPDATE documents SET archived_at = NULL WHERE id = %s", (doc["id"],))
+        connection.execute(
+            """UPDATE documents SET archived_at = NULL, group_id = %s, kind = %s, title = %s, taught_on = %s
+               WHERE id = %s""", (group, kind, title, taught_on, doc["id"]),
+        )
+        if kind == "assignment":
+            connection.execute("INSERT INTO assignments (id) VALUES (%s) ON CONFLICT DO NOTHING", (doc["id"],))
         return "indexed", version["id"]
 
 
-def ingest_one(connection, engine, course, relative, path, store):
-    digest, archive, sig = snapshot(path, store)
-    revision = engine.revision(path.suffix.lower())
-    active = current_version(connection, course, relative)
-    if matches(active, digest, revision):
-        outcome, version_id = "reused", active["id"]
-    else:
-        parsed = engine.parse(archive)
-        outcome, version_id = store_version(connection, course, relative, path, digest, archive, sig, revision, parsed)
-    if model := semantic_model():
+def file_revision(engine, suffix, metadata):
+    revision = engine.revision(suffix)
+    if metadata:
+        revision += ":" + hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()[:16]
+    return revision
+
+
+def index_semantics(connection, version_id):
+    if not vector_index.enabled() and (model := semantic_model()):
         missing = connection.execute(
             """SELECT c.id, c.context FROM chunks c
                WHERE c.document_version_id = %s
@@ -208,12 +285,26 @@ def ingest_one(connection, engine, course, relative, path, store):
             (version_id, model),
         ).fetchall()
         insert_semantic(connection, model, [(row["id"], row["context"]) for row in missing])
+
+
+def ingest_one(connection, engine, course, relative, path, store, metadata=None):
+    metadata = metadata or {}
+    digest, archive, sig = snapshot(path, store)
+    revision = file_revision(engine, path.suffix.lower(), metadata)
+    active = current_version(connection, course, relative)
+    if matches(active, digest, revision):
+        outcome, version_id = "reused", active["id"]
+    else:
+        parsed = engine.parse(archive, metadata.get("type", ""))
+        outcome, version_id = store_version(connection, course, relative, path, digest, archive, sig, revision,
+                                            parsed, metadata)
+    index_semantics(connection, version_id)
     return outcome, sig
 
 
 def scan(connection, engine, root, store, cache, failed, stable=None):
     counts = Counter()
-    for course, relative, path in files_by_course(root):
+    for course, relative, path, metadata in files_by_course(root):
         if path.suffix.lower() not in FORMATS:
             if path not in cache:
                 LOG.warning("Unsupported: %s/%s", course, relative)
@@ -222,7 +313,7 @@ def scan(connection, engine, root, store, cache, failed, stable=None):
             continue
         sig = None
         try:
-            sig = signature(path)
+            sig = (signature(path), metadata)
             if stable is not None:
                 previous = stable.get(path)
                 stable[path] = sig
@@ -234,8 +325,8 @@ def scan(connection, engine, root, store, cache, failed, stable=None):
             last = failed.get(path)
             if stable is not None and last and last[0] == sig and time.monotonic() - last[1] < 60:
                 continue
-            outcome, actual = ingest_one(connection, engine, course, relative, path, store)
-            cache[path] = actual
+            outcome, actual = ingest_one(connection, engine, course, relative, path, store, metadata)
+            cache[path] = (actual, metadata)
             failed.pop(path, None)
             counts[outcome] += 1
             LOG.info("%s: %s/%s", outcome, course, relative)
@@ -252,6 +343,7 @@ def main():
     commands = parser.add_subparsers(dest="cmd", required=True)
     commands.add_parser("init-db")
     commands.add_parser("courses")
+    commands.add_parser("index")
     for name in ("ingest", "watch"):
         command = commands.add_parser(name)
         command.add_argument("--root", type=Path, default=BASE / "raw")
@@ -263,6 +355,7 @@ def main():
     command.add_argument("--course", required=True)
     command.add_argument("--group")
     command.add_argument("--query", required=True)
+    command.add_argument("--through-date", type=date.fromisoformat)
     command.add_argument("--limit", type=int, default=6)
     command.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -276,13 +369,25 @@ def main():
         parser.error("interval must be positive")
     if args.cmd == "search" and (not args.query.strip() or not 1 <= args.limit <= 100):
         parser.error("query must be nonempty; limit 1..100")
+    if not vector_index.enabled() and (args.cmd == "index" or (args.cmd == "search" and args.through_date)):
+        parser.error("Set LECTRA_QDRANT_URL to use the hybrid index")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     with connect(dsn, autocommit=True) as connection:
         if args.cmd == "search":
+            query, options = args.query, {}
+            unanchored = False
+            if vector_index.enabled():
+                from app.agent.query_planner import make_plan
+
+                query = args.query[:400]
+                plan = make_plan(query, instructions=args.query, lesson={"day": str(args.through_date)}
+                                 if args.through_date else None)
+                options = {"strategy": plan.strategy, "queries": plan.queries, "cutoff": args.through_date}
+                unanchored = plan.restrict_to_covered and not args.through_date
             with connection.transaction():
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                rows = search(connection, args.course, args.query, args.limit, group=args.group)
+                rows = [] if unanchored else search(connection, args.course, query, args.limit, group=args.group, **options)
             if args.json:
                 print(json.dumps(rows, ensure_ascii=False, indent=2))
             else:
@@ -293,7 +398,16 @@ def main():
                     print(f"\n[{row['id']}] {label} | {location}")
                     if section:
                         print(section)
-                    print(row["body"])
+                    print(row.get("parent_context") or row["body"])
+        elif args.cmd == "index":
+            with connection.transaction():
+                backfill_parents(connection)
+            with connection.transaction():
+                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                versions = active_versions(connection)
+                if versions:
+                    vector_index_for(connection).sync(connection, versions)
+            print(json.dumps({"active_versions": len(versions)}))
         elif args.cmd == "courses":
             rows = connection.execute(
                 """SELECT c.id AS course_id, c.name, count(d.id) AS documents

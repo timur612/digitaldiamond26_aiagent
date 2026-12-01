@@ -15,6 +15,12 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from psycopg import Error as PostgresError
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
+
+from data.pipeline import max_file_mb
 
 from .. import approvals, auth, exports
 from ..agent.actions import create_action_graph
@@ -25,6 +31,7 @@ from ..agent.state import TurnContext
 from ..clock import lesson_time
 from ..conversations import conversation_turn, create_conversation
 from ..db import Conflict, Database, Forbidden, NotFound, teaching_pairs
+from ..materials import InvalidMaterial, MaterialInput, list_materials, upload_material
 from ..model import (
     AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, Login, PreviewRevision, Scope,
 )
@@ -43,6 +50,32 @@ ERROR_STATUS = {Forbidden: 403, NotFound: 404, Conflict: 409, ModelError: 502,
 
 def unauthorized(message: str):
     return HTTPException(401, message, headers={"WWW-Authenticate": "Bearer"})
+
+
+async def material_form(request: Request, limit_mb: int):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "multipart/form-data":
+        raise HTTPException(415, "Отправьте файл и метаданные в multipart/form-data.")
+    limit = limit_mb * 1024 * 1024 + 128 * 1024
+    size_error = HTTPException(413, f"Файл превышает лимит {limit_mb} МБ.")
+    declared = request.headers.get("content-length", "")
+    if declared.isdecimal() and int(declared) > limit:
+        raise size_error
+
+    async def limited_stream():
+        length = 0
+        async for part in request.stream():
+            length += len(part)
+            if length > limit:
+                raise size_error
+            yield part
+
+    try:
+        return await MultiPartParser(
+            request.headers, limited_stream(), max_files=1, max_fields=1, max_part_size=64 * 1024,
+        ).parse()
+    except MultiPartException as exc:
+        raise HTTPException(400, "Загрузите один файл и одну запись метаданных.") from exc
 
 
 def create_app(
@@ -114,6 +147,32 @@ def create_app(
         return {"username": teacher["username"], "now": current_time().isoformat(), "teaching": [
             {key: value for key, value in pair.items() if key != "allowed"} for pair in pairs
         ]}
+
+    @app.get("/materials")
+    def materials(scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
+        return list_materials(db, teacher["id"], scope)
+
+    @app.post("/materials", status_code=201)
+    async def add_material(request: Request, teacher: dict = Depends(current_teacher)):
+        limit = max_file_mb()
+        form = await material_form(request, limit)
+        try:
+            file, metadata = form.get("file"), form.get("metadata")
+            if not isinstance(file, UploadFile) or not file.filename or not isinstance(metadata, str):
+                raise HTTPException(400, "Укажите файл и его метаданные.")
+            if not file.size:
+                raise HTTPException(422, "Файл пуст.")
+            if file.size > limit * 1024 * 1024:
+                raise HTTPException(413, f"Файл превышает лимит {limit} МБ.")
+            try:
+                data = MaterialInput.model_validate_json(metadata)
+                return await run_in_threadpool(upload_material, db, teacher["id"], data, file.filename, file.file)
+            except ValidationError as exc:
+                raise HTTPException(422, exc.errors(include_url=False, include_context=False, include_input=False)) from exc
+            except InvalidMaterial as exc:
+                raise HTTPException(422, str(exc)) from exc
+        finally:
+            await form.close()
 
     @app.post("/agent")
     def run_agent(body: AgentRequest, teacher: dict = Depends(current_teacher)):

@@ -1,8 +1,9 @@
 """Normalize prose and group document blocks within their sections."""
 
 import re
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, replace
+from math import ceil
 from typing import Any
 
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$")
@@ -39,6 +40,38 @@ class Fragment:
 
     def with_title(self, title: str):
         return "\n".join(dict.fromkeys((title, *self.headings, self.content)))
+
+
+@dataclass(frozen=True)
+class ChunkGroup:
+    parent: Fragment
+    children: tuple[Fragment, ...]
+
+
+@dataclass(frozen=True)
+class ChunkProfile:
+    child: int
+    overlap: int
+    parent: int
+
+
+DEFAULT_PROFILE = ChunkProfile(384, 40, 1200)
+PROFILES = {
+    "slides": ChunkProfile(384, 0, 768),
+    "lecture": ChunkProfile(384, 48, 1200),
+    "lecture_notes": ChunkProfile(384, 32, 1024),
+    "seminar": ChunkProfile(384, 32, 1024),
+    "methodology": ChunkProfile(384, 48, 1200),
+    "research_paper": ChunkProfile(448, 64, 1500),
+    "journal_issue": ChunkProfile(448, 64, 1500),
+    "textbook": ChunkProfile(448, 64, 1600),
+    "calendar_plan": ChunkProfile(384, 0, 384),
+    "curriculum": ChunkProfile(384, 0, 768),
+    "syllabus": ChunkProfile(384, 32, 1024),
+    "assignment": ChunkProfile(448, 0, 1200),
+    "rubric": ChunkProfile(256, 0, 768),
+}
+ATOMIC_BLOCKS = {"slide", "table_row", "calendar_event", "calendar_summary"}
 
 
 def clean_text(text: str) -> str:
@@ -121,25 +154,6 @@ def markdown_blocks(text: str) -> Iterator[Block]:
         yield Block(indent + unwrap_prose("\n".join(paragraph)), kind)
 
 
-def split_paragraph(text: str, limit: int) -> Iterator[str]:
-    """Use sentences first, with a word boundary fallback for a long sentence."""
-    start = 0
-    while len(text) - start > limit:
-        end = start + limit
-        candidates = list(SENTENCE_END.finditer(text, start, end))
-        stop = candidates[-1].start() if candidates else text.rfind(" ", start + 1, end)
-        if stop <= start:
-            stop = text.find(" ", end)
-        if stop == -1:
-            break
-        yield text[start:stop].rstrip()
-        start = stop + 1
-        while start < len(text) and text[start].isspace():
-            start += 1
-    if start < len(text):
-        yield text[start:]
-
-
 def render_blocks(blocks: Iterable[Block]) -> str:
     pieces = []
     previous = None
@@ -163,31 +177,103 @@ def make_fragment(blocks: list[Block], headings: list[tuple[int, str]]) -> Fragm
                     {"blocks": locations} if locations else None)
 
 
-def chunk_blocks(
-    blocks: Iterable[Block], *, initial_headings: Iterable[str] = (), limit: int = 1100,
-) -> Iterator[Fragment]:
-    """Pack adjacent blocks. Headings and explicit boundaries always start a new chunk."""
+def approximate_tokens(text: str) -> int:
+    return ceil(len(text) / 3)
+
+
+def split_block(block: Block, budget: int, count: Callable[[str], int], overlap: int):
+    if count(block.text) <= budget:
+        yield block
+        return
+    text = block.text
+    start = 0
+    while start < len(text):
+        if count(text[start:]) <= budget:
+            stop = len(text)
+        else:
+            low, high = start + 1, len(text)
+            while low < high:
+                middle = (low + high) // 2
+                if count(text[start:middle]) <= budget:
+                    low = middle + 1
+                else:
+                    high = middle
+            stop = max(start + 1, low - 1)
+            midpoint = start + (stop - start) // 2
+            if block.kind in {"paragraph", "list-item", "caption"}:
+                sentences = list(SENTENCE_END.finditer(text, midpoint, stop))
+                boundary = sentences[-1].start() if sentences else text.rfind(" ", midpoint, stop)
+            else:
+                boundary = text.rfind("\n", midpoint, stop)
+            if boundary > start:
+                stop = boundary
+        part = text[start:stop].rstrip()
+        if part.strip():
+            locations = tuple({
+                **location, "char_start": location.get("char_start", 0) + start,
+                "char_end": location.get("char_start", 0) + start + len(part),
+            } for location in block.locations)
+            yield replace(block, text=part, locations=locations)
+        if stop == len(text):
+            return
+        next_start = stop
+        if overlap and block.kind in {"paragraph", "list-item"}:
+            for match in reversed(list(re.finditer(r"\s+", text[start:stop]))):
+                tail = start + match.end()
+                if count(text[tail:stop]) > overlap:
+                    break
+                next_start = tail
+        start = next_start
+        if block.kind in {"paragraph", "list-item", "caption"}:
+            while start < len(text) and text[start].isspace():
+                start += 1
+        elif text[start:start + 1] == "\n":
+            start += 1
+
+
+def pack_blocks(blocks, budget, count, *, overlap=0, atomic=()):
+    pending = []
+    for block in blocks:
+        if not block.text.strip():
+            continue
+        if block.kind in atomic or count(block.text) > budget:
+            if pending:
+                yield pending
+                pending = []
+            for part in split_block(block, budget, count, overlap):
+                yield [part]
+        else:
+            if pending and count(render_blocks([*pending, block])) > budget:
+                yield pending
+                pending = []
+            pending.append(block)
+    if pending:
+        yield pending
+
+
+def chunk_groups(
+    blocks: Iterable[Block], *, initial_headings: Iterable[str] = (),
+    document_type: str = "", count: Callable[[str], int] = approximate_tokens,
+) -> Iterator[ChunkGroup]:
+    """Keep structural boundaries, with smaller searchable passages inside a parent."""
+    profile = PROFILES.get(document_type, DEFAULT_PROFILE)
     headings = list(enumerate(initial_headings, 1))
     pending = []
-    length = 0
+
+    def groups():
+        standalone = {"calendar_event", "calendar_summary"}
+        for parent in pack_blocks(pending, profile.parent, count, atomic=standalone):
+            children = pack_blocks(parent, profile.child, count, overlap=profile.overlap, atomic=ATOMIC_BLOCKS)
+            yield ChunkGroup(make_fragment(parent, headings), tuple(make_fragment(item, headings) for item in children))
+
     for block in blocks:
         if block.kind in {"heading", "break"}:
-            if pending:
-                yield make_fragment(pending, headings)
-                pending, length = [], 0
+            yield from groups()
+            pending = []
             if block.kind == "heading":
                 headings = [(level, text) for level, text in headings if level < block.level]
                 if block.text:
                     headings.append((block.level, block.text))
-            continue
-        if not block.text:
-            continue
-        parts = split_paragraph(block.text, limit) if block.kind in {"paragraph", "list-item"} else (block.text,)
-        for part in parts:
-            if pending and length + len(part) + 2 > limit:
-                yield make_fragment(pending, headings)
-                pending, length = [], 0
-            pending.append(Block(part, block.kind, pages=block.pages, locations=block.locations))
-            length += len(part) + 2
-    if pending:
-        yield make_fragment(pending, headings)
+        else:
+            pending.append(block)
+    yield from groups()

@@ -17,6 +17,7 @@ from pptx import Presentation
 
 from app.api.http import create_app
 from app.agent.gateway import ModelOutputError
+from app.agent.query_planner import QueryPlan
 from app.auth import hash_password
 from app.db import Database
 from app.model import Scope, SlideDeck
@@ -26,7 +27,7 @@ from app.tools.review import Scores
 from data.pipeline import Engine, ingest_one
 from data.postgres import connect
 from data.rag import insert_chunks
-from data.structure import Fragment
+from data.structure import Block, ChunkGroup, Fragment, chunk_groups
 
 
 class ScriptedModel:
@@ -46,6 +47,9 @@ class ScriptedModel:
         return AIMessage(content=self.answer or result.get("question", result.get("error", "Материалы найдены.")))
 
     def generate_structured(self, schema, instructions, data, **kwargs):
+        if schema is QueryPlan:
+            self.planner_data = json.loads(data)
+            return QueryPlan(strategy="direct", queries=[], restrict_to_covered=False)
         self.draft_data = json.loads(data)
         if schema is SlideDeck:
             return schema(slides=[{"title": "Разбор JOIN", "body": "Пример SQL и выводы."}])
@@ -56,6 +60,25 @@ class ScriptedModel:
             ])
         return schema(goals="Учебная цель.", opening="Введение.", explanation="Объяснение.", practice="Упражнение.",
                       summary="Итоги.", homework="Самостоятельная практика.")
+
+
+class ChunkingTests(unittest.TestCase):
+    def test_long_prose_overlap_and_atomic_rows_stay_inside_their_parent(self):
+        sentences = [" ".join([f"Word{number}"] * 220) + "." for number in range(3)]
+        prose = " ".join(sentences)
+        groups = list(chunk_groups(
+            [Block("Prose", "heading", 1), Block(prose, pages=(3,), locations=({"page": 3},)),
+             Block("Table", "heading", 1), Block("A | 1", "table_row"), Block("B | 2", "table_row")],
+            document_type="lecture", count=lambda value: len(value.split()),
+        ))
+        self.assertEqual(len(groups), 2)
+        prose_group, table_group = groups
+        self.assertEqual(prose_group.parent.content, prose)
+        self.assertEqual(prose_group.parent.pages, (3,))
+        self.assertEqual(prose_group.children[0].headings, ("Prose",))
+        first, second = [child.provenance["blocks"][0] for child in prose_group.children[:2]]
+        self.assertLess(second["char_start"], first["char_end"])
+        self.assertEqual([child.content for child in table_group.children], ["A | 1", "B | 2"])
 
 
 class RagAccessTests(unittest.TestCase):
@@ -73,7 +96,10 @@ class RagAccessTests(unittest.TestCase):
         cls.enterClassContext(patch.dict(os.environ, {
             "LECTRA_DATABASE_URL": make_conninfo(dsn, options=f"-c search_path={schema_name}"),
             "LECTRA_SEMANTIC_MODEL": "",
+            "LECTRA_QDRANT_URL": "",
+            "LECTRA_RAG_PLANNER_MODEL": "",
             "LECTRA_ARTIFACT_PATH": artifact_storage,
+            "LECTRA_MATERIAL_PATH": str(Path(artifact_storage) / "originals"),
         }))
         os.environ.pop("LECTRA_DB_PATH", None)
 
@@ -145,6 +171,82 @@ class RagAccessTests(unittest.TestCase):
             response = self.search(headers, group).raise_for_status()
             self.assertCountEqual([row["id"] for row in response.json()["sources"]], [self.shared_id, expected])
         self.assertEqual(self.search(self.boris_headers, "g1").status_code, 403)
+
+    def test_material_upload_preserves_metadata_version_and_group_scope(self):
+        data = {"course_id": "db", "group_id": "g1", "id": "UT-14", "title": "Условная энтропия",
+                "type": "lecture_notes", "education_level": "master", "program_code": "01.03.02", "semester": 2,
+                "language": "ru", "topic_tags": ["энтропия"], "seminar": 6, "taught_on": "2026-10-28"}
+
+        def upload(filename, text):
+            return self.client.post("/materials", headers=self.alina_headers, data={"metadata": json.dumps(data)},
+                                    files={"file": (filename, text.encode())}).raise_for_status().json()
+
+        first = upload("entropy.txt", "Формула условной энтропии для случайных величин.")
+        second = upload("entropy-revised.txt", "Определение условной энтропии и численный пример.")
+        self.assertEqual((first["version"], second["version"]), (1, 2))
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(second["manifest"]["program_code"], "01.03.02")
+        self.assertEqual(second["manifest"]["source_family_id"], "UT-14")
+        self.assertEqual(second["filename"], "entropy-revised.txt")
+        self.assertEqual(second["taught_on"], "2026-10-28")
+        self.assertEqual(self.client.get("/materials?course_id=db&group_id=g1", headers=self.boris_headers).status_code, 403)
+        other_group = self.client.get("/materials?course_id=db&group_id=g2", headers=self.boris_headers).raise_for_status().json()
+        self.assertNotIn(second["id"], {item["id"] for item in other_group["materials"]})
+        original = self.client.get(f"/sources/{first['citation_id']}", headers=self.alina_headers).raise_for_status().json()
+        self.assertIn("Формула", original["body"])
+        self.assertEqual(original["relative_path"], "entropy.txt")
+
+    def test_hybrid_expands_parent_and_filters_future_before_indexing(self):
+        from qdrant_client import QdrantClient
+
+        documents = (
+            ("hybrid-covered", "g1", "2026-11-29"), ("hybrid-future", "g1", "2026-12-03"),
+            ("hybrid-unknown", "g1", None), ("hybrid-other-group", "g2", "2026-11-29"),
+        )
+
+        def remove_test_documents():
+            with self.db.connect(write=True) as connection:
+                connection.execute("DELETE FROM documents WHERE id = ANY(%s)", ([item[0] for item in documents],))
+
+        self.addCleanup(remove_test_documents)
+        with self.db.connect(write=True) as connection:
+            for doc_id, group, taught_on in documents:
+                connection.execute(
+                    """INSERT INTO documents (id, course_id, group_id, kind, title, taught_on)
+                       VALUES (%s, 'db', %s, 'lecture', 'budgetmarker', %s)""", (doc_id, group, taught_on),
+                )
+                version = connection.execute(
+                    """INSERT INTO document_versions (document_id, version, pipeline_revision, body)
+                       VALUES (%s, 1, 'test', 'Полный раздел') RETURNING id""", (doc_id,),
+                ).fetchone()["id"]
+                parent = Fragment(f"Определение из родителя {doc_id}. Формула budgetmarker. Пример budgetmarker.")
+                children = (Fragment("Формула budgetmarker."), Fragment("Пример budgetmarker."))
+                insert_chunks(connection, version, "budgetmarker", [ChunkGroup(parent, children)])
+
+        def rank(_query, candidates):
+            self.assertEqual(len(candidates), 2)
+            self.assertLessEqual(len(candidates), 50)
+            return [dict(candidate, score=1.0) for candidate in candidates]
+
+        client = QdrantClient(":memory:")
+        self.addCleanup(client.close)
+        instructions = "Сделай практикум по budgetmarker, не опираясь на то, что пройдём дальше."
+        with patch.dict(os.environ, {"LECTRA_QDRANT_URL": "http://qdrant.test"}), \
+                patch("data.vector_index.qdrant_client", return_value=client), \
+                patch("data.vector_index.encode", side_effect=lambda inputs: [[1.0] + [0.0] * 1023 for _ in inputs]), \
+                patch("data.vector_index.rerank", side_effect=rank):
+            result = self.client.post("/agent", headers=self.alina_headers, json={
+                "action": "retrieval", "scope": {"course_id": "db", "group_id": "g1"}, "kind": "lecture",
+                "query": "budgetmarker", "instructions": instructions, "lesson_id": "lesson-one",
+            }).raise_for_status().json()
+        self.assertEqual(self.model.planner_data["request"], instructions)
+        self.assertEqual(self.model.planner_data["lesson"]["id"], "lesson-one")
+        self.assertEqual(len(result["sources"]), 1)
+        source, = result["sources"]
+        self.assertEqual(source["document_id"], "hybrid-covered")
+        self.assertIn("Определение из родителя", source["parent_context"])
+        cite = self.client.get(f"/sources/{source['citation_id']}", headers=self.alina_headers).raise_for_status().json()
+        self.assertEqual(cite["body"], source["body"])
 
     def test_dialog_search_and_source_follow_the_active_scope(self):
         headers = self.alina_headers

@@ -62,6 +62,12 @@ CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL, format TEXT NOT NULL,
     storage_path TEXT NOT NULL, size_bytes INTEGER NOT NULL, UNIQUE (sha256, format)
 );
+CREATE TABLE IF NOT EXISTS material_uploads (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    file_id INTEGER NOT NULL REFERENCES files(id),
+    manifest TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS draft_lessons (
     draft_id TEXT PRIMARY KEY REFERENCES approvals(id) ON DELETE CASCADE,
     lesson_id TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE

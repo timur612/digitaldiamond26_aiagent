@@ -44,7 +44,7 @@ def _invoke(runnable, messages, **kwargs):
 
 
 class LLM:
-    def __init__(self, base_url: str | None = None, temperature: float = 0):
+    def __init__(self, base_url: str | None = None, temperature: float = 0, *, model_name: str | None = None):
         load_dotenv()
         base_url = base_url or os.getenv("LLM_BASE_URL", "http://localhost:8080/v1")
         hostname = urlsplit(base_url).hostname
@@ -54,7 +54,7 @@ class LLM:
         if not api_key:
             raise ModelError("Для удалённого шлюза задайте API_KEY")
         self.client = ChatOpenAI(
-            model=os.getenv("LLM_MODEL", MODEL),
+            model=model_name or os.getenv("LLM_MODEL", MODEL),
             base_url=base_url,
             api_key=api_key,
             temperature=temperature,

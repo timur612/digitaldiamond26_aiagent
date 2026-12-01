@@ -19,14 +19,15 @@ import { Assistant, type AssistantLaunch } from "./assistant";
 import { Overview } from "./overview";
 import { Schedule } from "./schedule";
 import { CoursesWorkspace } from "./courses-workspace";
-import { BrandMark, Dialog, ErrorState, IconBox, Skeleton } from "./shared";
+import { MaterialsWorkspace } from "./materials-workspace";
+import { BrandMark, Dialog, ErrorState, Skeleton } from "./shared";
 
 const navigation = [
-  { path: "/", label: "Обзор", icon: LayoutGrid, planned: false },
-  { path: "/assistant", label: "AI-ассистент", icon: Sparkles, planned: false },
-  { path: "/schedule", label: "Расписание", icon: CalendarDays, planned: false },
-  { path: "/courses", label: "Дисциплины", icon: BookOpen, planned: false },
-  { path: "/materials", label: "Материалы", icon: FolderOpen, planned: true },
+  { path: "/", label: "Обзор", icon: LayoutGrid },
+  { path: "/assistant", label: "AI-ассистент", icon: Sparkles },
+  { path: "/schedule", label: "Расписание", icon: CalendarDays },
+  { path: "/courses", label: "Дисциплины", icon: BookOpen },
+  { path: "/materials", label: "Материалы", icon: FolderOpen },
 ] as const;
 
 function rememberLogout(loggedOut: boolean) {
@@ -120,7 +121,7 @@ export function Workspace() {
       </Link>
       <Button className="close-sidebar" variant="ghost" size="icon" aria-label="Закрыть меню" onClick={() => setDrawer(false)}><X size={20} /></Button>
       <nav aria-label="Основная навигация">
-        {navigation.map(({ path: href, label, icon: Icon, planned }) => <Link href={href} key={href} className={cn("nav-link", path === href && "active", planned && "planned")} aria-current={path === href ? "page" : undefined} onClick={() => setDrawer(false)}>
+        {navigation.map(({ path: href, label, icon: Icon }) => <Link href={href} key={href} className={cn("nav-link", path === href && "active")} aria-current={path === href ? "page" : undefined} onClick={() => setDrawer(false)}>
           <Icon size={19} /><span>{label}</span>
         </Link>)}
       </nav>
@@ -149,10 +150,7 @@ export function Workspace() {
           {path === "/" && <Overview {...overview} today={today} launch={openAssistant} />}
           {path === "/schedule" && <Suspense fallback={<Skeleton className="page-skeleton" />}><Schedule today={today} teacher={teacher} launch={openAssistant} /></Suspense>}
           {path === "/courses" && teacher && <Suspense fallback={<Skeleton className="page-skeleton" />}><CoursesWorkspace teacher={teacher} /></Suspense>}
-          {selected?.planned && <div className="page-content planned-page">
-            <h1>{selected.label}</h1>
-            <Card className="planned-card"><IconBox><selected.icon size={24} /></IconBox><h2>Раздел в разработке</h2><Button asChild variant="outline"><Link href="/assistant"><Sparkles size={17} />Открыть ассистента</Link></Button></Card>
-          </div>}
+          {path === "/materials" && (teacher ? <MaterialsWorkspace key={teacher.username} teacher={teacher} /> : <Skeleton className="page-skeleton" />)}
           {path === "/assistant" && !teacher && <Skeleton className="page-skeleton" />}
         </>}
         {teacher && <div className={cn("assistant-holder", path !== "/assistant" && "hidden")}>

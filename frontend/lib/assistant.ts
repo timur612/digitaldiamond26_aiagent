@@ -146,7 +146,8 @@ export async function sendToAgent(
 
   if (scope && action === "materials") {
     const requirements = /требовани|домашн|что сдавать/i.test(text);
-    request = { action: "retrieval", scope: scopeOf(scope), query: (lesson?.title ?? text).slice(0, 200), kind: requirements ? "assignment" : undefined };
+    request = { action: "retrieval", scope: scopeOf(scope), query: (lesson?.title ?? text).slice(0, 200),
+      instructions: fullText.slice(0, 16000), lesson_id: lesson?.id, kind: requirements ? "assignment" : undefined };
   }
   if (scope && (action === "prepare" || action === "presentation" || action === "assignment" || action === "announcement")) {
     const guidance = action === "presentation" ? "Для каждого слайда укажи заголовок и содержание."

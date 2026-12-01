@@ -1,0 +1,79 @@
+{
+  "missing": [],
+  "unclassified": [
+   
+  ],
+  "documents": [
+    {
+      "file": "Семинар 4. Городская инфраструктура и экономика ЖКХ (1).pptx",
+      "blocks": 280,
+      "chunks": 281,
+      "warnings": [
+        "PPTX: visual-only diagrams, images and embedded formulas not extracted; speaker notes excluded"
+      ]
+    },
+    {
+      "file": "01_infrastructure_housing.docx",
+      "blocks": 38,
+      "chunks": 29,
+      "warnings": []
+    },
+    {
+      "file": "Материалы_занятия_1410.pptx",
+      "blocks": 70,
+      "chunks": 70,
+      "warnings": [
+        "PPTX: visual-only diagrams, images and embedded formulas not extracted; speaker notes excluded"
+      ]
+    },
+    {
+      "file": "02_northern_city.docx",
+      "blocks": 30,
+      "chunks": 19,
+      "warnings": []
+    },
+    {
+      "file": "Муниципальные финансы и бюджет города_занятие 2810.pptx",
+      "blocks": 174,
+      "chunks": 175,
+      "warnings": [
+        "PPTX: visual-only diagrams, images and embedded formulas not extracted; speaker notes excluded"
+      ]
+    },
+    {
+      "file": "03_municipal_finances.docx",
+      "blocks": 33,
+      "chunks": 23,
+      "warnings": []
+    },
+    {
+      "file": "Оценка эффективности городских проектов NPV, BCR, чувствительность_лекция_практикум.pptx",
+      "blocks": 68,
+      "chunks": 71,
+      "warnings": [
+        "PPTX: visual-only diagrams, images and embedded formulas not extracted; speaker notes excluded"
+      ]
+    },
+    {
+      "file": "04_project_appraisal.docx",
+      "blocks": 36,
+      "chunks": 27,
+      "warnings": []
+    },
+    {
+      "file": "Календарно-тематический_план_М-ЦГ-26_2026-2027.xlsx",
+      "blocks": 19,
+      "chunks": 19,
+      "warnings": []
+    },
+    {
+      "file": "53_101_134.pdf",
+      "blocks": 1042,
+      "chunks": 114,
+      "warnings": [
+        "PDF: baseline layout extraction; multi-column order, formulas and article boundaries require QA"
+      ]
+    }
+  ],
+  "errors": []
+}

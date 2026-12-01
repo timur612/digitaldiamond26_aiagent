@@ -1,0 +1,67 @@
+{
+  "UR01": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR02": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR03": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR04": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR05": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR06": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR07": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR08": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR09": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR10": {
+    "strategy": "direct",
+    "queries": []
+  },
+  "UR11": {
+    "strategy": "decompose",
+    "queries": [
+      "Показатели зависимости бюджета от экономики",
+      "Показатели концентрации экономики"
+    ]
+  },
+  "UR12": {
+    "strategy": "decompose",
+    "queries": [
+      "Методы оценки инвестиций в модернизацию ЖКХ с использованием NPV",
+      "Как денежная экономия от модернизации ЖКХ влияет на оценку инвестиций через NPV"
+    ]
+  },
+  "UR13": {
+    "strategy": "decompose",
+    "queries": [
+      "Последующее занятие по календарю после семинара о северной экономике",
+      "Программа и содержание последующего занятия по календарю"
+    ]
+  },
+  "UR14": {
+    "strategy": "direct",
+    "queries": []
+  }
+}

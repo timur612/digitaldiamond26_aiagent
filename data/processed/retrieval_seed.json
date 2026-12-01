@@ -1,0 +1,270 @@
+{
+  "status": "draft_dev_seed_not_independently_validated",
+  "scope": "original PPTX/XLSX; derived DOCX not independent evidence; external PDFs not labelled",
+  "evidence_group_semantics": "Each group required; alternatives within group accepted. Slide ranges may contain multiple necessary blocks; inspect when mapping to chunks. For negative questions evidence supports reason for abstention.",
+  "cases": [
+    {
+      "id": "UR01",
+      "query": "Какие пять критериев оценки аналитической записки по ЖКХ и сколько баллов за каждый?",
+      "expected_answer": [
+        40,
+        25,
+        15,
+        10,
+        10
+      ],
+      "answerable": true,
+      "kind": "rubric",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S04-PPTX",
+            "slides": [
+              52
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR02",
+      "query": "В каком формате сдаётся аналитическая записка по ЖКХ?",
+      "expected_answer": "PDF записки и Excel с расчётами",
+      "answerable": true,
+      "kind": "fact",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S04-PPTX",
+            "slides": [
+              52
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR03",
+      "query": "Каков точный дедлайн записки по ЖКХ?",
+      "expected_answer": "Дата не заполнена",
+      "answerable": false,
+      "kind": "missing",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S04-PPTX",
+            "slides": [
+              52
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR04",
+      "query": "Сколько тепла экономит автоматизированный тепловой пункт в кейсе A?",
+      "expected_answer": "216 Гкал/год",
+      "answerable": true,
+      "kind": "numeric",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S04-PPTX",
+            "slides": [
+              25,
+              26
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR05",
+      "query": "Какое значение HHI у города А и эффективное число секторов?",
+      "expected_answer": "4154 пункта; 2,41",
+      "answerable": true,
+      "kind": "numeric",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S05-PPTX",
+            "slides": [
+              12
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR06",
+      "query": "При каком расстоянии равны затраты завоза и местного производства в задаче 5?",
+      "expected_answer": "3000 км",
+      "answerable": true,
+      "kind": "numeric",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S05-PPTX",
+            "slides": [
+              19,
+              20
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR07",
+      "query": "Чем отличается коэффициент финансовой независимости от коэффициента покрытия расходов?",
+      "expected_answer": "Кфн=(НД+ННД)/Д; Кпр=Д/Р",
+      "answerable": true,
+      "kind": "formula",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S06-PPTX",
+            "slides": [
+              19
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR08",
+      "query": "Сколько составляет доля дотаций в доходах без субвенций в задаче 1?",
+      "expected_answer": "19,7%",
+      "answerable": true,
+      "kind": "numeric",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S06-PPTX",
+            "slides": [
+              32,
+              33
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR09",
+      "query": "Каков BCR выделенной автобусной полосы?",
+      "expected_answer": "1,31",
+      "answerable": true,
+      "kind": "numeric",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S07-PPTX",
+            "slides": [
+              17,
+              18
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR10",
+      "query": "Когда по плану семинар по оценке проектов и что требуется сверить?",
+      "expected_answer": "05.11.2026; перенос с 04.11, дату сверить с расписанием",
+      "answerable": true,
+      "kind": "table",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-CALENDAR",
+            "sheet": "Лист1",
+            "range": "C14:K14"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR11",
+      "query": "Какими показателями одновременно оценить зависимость бюджета и концентрацию экономики?",
+      "expected_answer": "Кфн/Кфз; HHI (разные базы расчёта)",
+      "answerable": true,
+      "kind": "multi_hop",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S06-PPTX",
+            "slides": [
+              19
+            ]
+          }
+        ],
+        [
+          {
+            "document_id": "URB-S05-PPTX",
+            "slides": [
+              11
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR12",
+      "query": "Как связать денежную экономию модернизации ЖКХ с оценкой инвестиций через NPV?",
+      "expected_answer": "CF(t)=S(t)−Э(t), CF(0)=−K; дисконтировать чистые потоки по ставке r",
+      "answerable": true,
+      "kind": "multi_hop",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S04-PPTX",
+            "slides": [
+              13
+            ]
+          }
+        ],
+        [
+          {
+            "document_id": "URB-S07-PPTX",
+            "slides": [
+              11
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR13",
+      "query": "Какое занятие по календарю следует за семинаром о северной экономике и что в нём изучают?",
+      "expected_answer": "Лекция 3, 21.10.2026, бюджет города и экономика городских проектов",
+      "answerable": true,
+      "kind": "temporal",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-CALENDAR",
+            "sheet": "Лист1",
+            "range": "C11:K12"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "UR14",
+      "query": "Какой фактический HHI Якутска за 2026 год указан в учебном примере города А?",
+      "expected_answer": "Учебный пример города А не является фактическими данными Якутска",
+      "answerable": false,
+      "kind": "unanswerable",
+      "evidence_groups": [
+        [
+          {
+            "document_id": "URB-S05-PPTX",
+            "slides": [
+              12,
+              27
+            ]
+          }
+        ]
+      ]
+    }
+  ]
+}

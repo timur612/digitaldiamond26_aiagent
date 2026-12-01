@@ -8,7 +8,7 @@ from pathlib import Path
 import pymupdf
 
 from .structure import (
-    DECORATION, FENCE, HEADING, LIST_ITEM, Block, chunk_blocks, clean_text, markdown_blocks,
+    DECORATION, FENCE, HEADING, LIST_ITEM, Block, chunk_groups, clean_text, markdown_blocks,
     plain_heading, render_blocks, unwrap_prose,
 )
 
@@ -206,8 +206,10 @@ def continuing_paragraph(previous: Block, following: Block) -> bool:
     )
 
 
-def read_pdf(path: Path):
+def read_pdf(path: Path, **chunk_options):
     with pymupdf.open(path) as pdf:
+        if pdf.needs_pass:
+            raise ValueError("Encrypted PDF")
         pages = pdf.to_markdown(
             page_chunks=True, header=True, footer=True, use_ocr=False,
             ignore_images=True, force_text=True,
@@ -296,4 +298,18 @@ def read_pdf(path: Path):
             "page_count": len(pdf), "pages_without_text": missing_text, "contents_pages": contents_pages,
             "removed": dict(skipped), "block_counts": dict(Counter(block.kind for block in blocks if block.text)),
         }
-    return render_blocks(blocks), metadata, list(chunk_blocks(blocks))
+        if slide_deck and not chunk_options.get("document_type"):
+            chunk_options["document_type"] = "slides"
+        groups = list(chunk_groups(blocks, **chunk_options))
+        if not groups and len(missing_text) < len(pdf):
+            # A brief PDF can be classified entirely as running text by the layout parser.
+            blocks = [
+                Block(unwrap_prose(text), pages=(number,),
+                      locations=({"page": number, "bbox": [x0, y0, x1, y1]},))
+                for number, page in enumerate(pdf, 1)
+                for x0, y0, x1, y1, text, _, kind in page.get_text("blocks", sort=True)
+                if kind == 0 and text.strip()
+            ]
+            metadata["block_counts"] = {"paragraph": len(blocks)}
+            groups = list(chunk_groups(blocks, **chunk_options))
+    return render_blocks(blocks), metadata, groups

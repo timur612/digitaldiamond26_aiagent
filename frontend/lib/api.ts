@@ -10,7 +10,7 @@ export class ApiError extends Error {
 
 export type AgentRequest =
   | { action: "schedule"; start: string; end: string; scope?: Scope }
-  | { action: "retrieval"; scope: Scope; query: string; kind?: Source["kind"]; limit?: number }
+  | { action: "retrieval"; scope: Scope; query: string; instructions?: string; lesson_id?: string; kind?: Source["kind"]; limit?: number }
   | { action: "draft"; scope: Scope; kind: DraftKind; title: string; instructions: string; lesson_id?: string; event_date?: string; plan_minutes?: number }
   | { action: "review"; scope: Scope; assignment_id: string; submission_ref: string; submission: string; lesson_id?: string; submission_name?: string };
 
@@ -51,6 +51,38 @@ export type ExportStatus = "idle" | "pending" | "running" | "succeeded" | "faile
 export interface RetrievalPayload {
   status: "ok" | "no_evidence" | "unavailable";
   sources: Source[];
+}
+
+export interface MaterialMetadata extends Scope {
+  id: string;
+  title: string;
+  type: string;
+  education_level: "spo" | "bachelor" | "master";
+  language: string;
+  topic_tags: string[];
+  access: "teacher_only_pending_review" | "draft_teacher_review";
+  lecture?: number;
+  seminar?: number;
+  taught_on?: string;
+  program_code?: string;
+  program_profile?: string;
+  semester?: number;
+  notes?: string;
+  source_family_id?: string;
+  derived_from?: string;
+  authority?: string;
+  url?: string;
+}
+
+export interface Material {
+  id: string;
+  citation_id: string | null;
+  title: string;
+  filename: string | null;
+  format: string;
+  version: number;
+  taught_on: string | null;
+  manifest: Partial<Omit<MaterialMetadata, "group_id">> & { path?: string; group?: string };
 }
 
 export type AgentPayload = { lessons: Lesson[] }
@@ -106,10 +138,11 @@ async function readEvents<T>(response: Response, onTool?: (tool: ToolCall) => vo
 async function request<T>(
   path: string, body?: object, signal?: AbortSignal, onTool?: (tool: ToolCall) => void, method = body ? "POST" : "GET",
 ): Promise<T> {
+  const multipart = body instanceof FormData;
   const response = await fetch(`${API}${path}`, {
     method,
-    headers: { ...(body && { "Content-Type": "application/json" }), Accept: onTool ? "application/json, text/event-stream" : "application/json" },
-    body: body && JSON.stringify(body),
+    headers: { ...(body && !multipart && { "Content-Type": "application/json" }), Accept: onTool ? "application/json, text/event-stream" : "application/json" },
+    body: multipart ? body : body && JSON.stringify(body),
     cache: "no-store",
     signal,
   });
@@ -133,6 +166,14 @@ export const api = {
   search: (scope: Scope, query: string, signal?: AbortSignal, kind?: Source["kind"]) =>
     request<RetrievalPayload>("/agent", { action: "retrieval", scope, query, kind }, signal),
   source: (id: string, signal?: AbortSignal) => request<Source>(`/sources/${encodeURIComponent(id)}`, undefined, signal),
+  materials: (scope: Scope, signal?: AbortSignal) =>
+    request<{ materials: Material[]; max_file_mb: number }>(`/materials?${new URLSearchParams({ course_id: scope.course_id, group_id: scope.group_id })}`, undefined, signal),
+  uploadMaterial: (file: File, metadata: MaterialMetadata) => {
+    const body = new FormData();
+    body.set("file", file);
+    body.set("metadata", JSON.stringify(metadata));
+    return request<Material>("/materials", body);
+  },
   run: (payload: AgentRequest, signal: AbortSignal, onTool: (tool: ToolCall) => void) =>
     request<AgentPayload>("/agent", payload, signal, onTool),
   conversation: (approvalId: string | undefined, signal: AbortSignal) =>

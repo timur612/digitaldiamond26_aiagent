@@ -156,6 +156,8 @@ def attach_draft(db: Database, teacher_id: int, approval_id: str, lesson_id: str
         link = connection.execute("SELECT lesson_id FROM draft_lessons WHERE draft_id = ?", (root_id,)).fetchone()
         if link["lesson_id"] != lesson_id:
             raise Conflict("Черновик уже привязан к другой паре")
+        if db.dsn:
+            postgres.sync_draft_lesson(connection, root_id)
         return {**result, "lesson_id": lesson_id}
 
 

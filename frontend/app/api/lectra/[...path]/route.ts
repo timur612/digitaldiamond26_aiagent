@@ -5,8 +5,8 @@ const demo = () => process.env.LECTRA_DEMO_MODE !== "false";
 const uuid = "(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})";
 const id = "[a-z0-9_-]{1,100}";
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(?:me|sources/${id}|courses/${id}/lessons|lessons/${id}/(?:drafts|reviews)|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
-  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|conversations(?:/${uuid}/turns)?|lessons/${id}/drafts/${uuid}|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
+  GET: new RegExp(`^(?:me|materials|sources/${id}|courses/${id}/lessons|lessons/${id}/(?:drafts|reviews)|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
+  POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|materials|conversations(?:/${uuid}/turns)?|lessons/${id}/drafts/${uuid}|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
   PATCH: new RegExp(`^approvals/${uuid}$`, "i"),
 };
 
@@ -30,23 +30,26 @@ async function forward(request: NextRequest, context: Context) {
   if (!login && !token) return NextResponse.json({ detail: "Требуется вход" }, { status: 401 });
 
   const base = (process.env.LECTRA_API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
-  const target = path === "auth/demo" ? "auth/login" : path;
-  const body = path === "auth/demo"
-    ? JSON.stringify({ username: "mock-alina", password: "mock-alina-pass" })
-    : request.method === "GET" ? undefined : await request.text();
+  const target = path === "auth/demo" ? "auth/login" : path + (path === "materials" ? request.nextUrl.search : "");
+  const upload = path === "materials" && request.method === "POST";
 
   try {
-    const upstream = await fetch(`${base}/${target}`, {
+    const body = path === "auth/demo"
+      ? JSON.stringify({ username: "mock-alina", password: "mock-alina-pass" })
+      : request.method === "GET" ? undefined : upload ? request.body : await request.text();
+    const init: RequestInit & { duplex?: "half" } = {
       method: request.method,
       headers: {
-        ...(body && { "Content-Type": "application/json" }),
+        ...(body && { "Content-Type": upload ? (request.headers.get("content-type") ?? "") : "application/json" }),
         ...(!login && token && { Authorization: `Bearer ${token}` }),
         Accept: request.headers.get("accept") ?? "application/json",
       },
       body: body || undefined,
+      ...(upload && { duplex: "half" }),
       cache: "no-store",
       signal: request.signal,
-    });
+    };
+    const upstream = await fetch(`${base}/${target}`, init);
     if (login && upstream.ok) {
       const session = await upstream.json() as { access_token: string; expires_in: number };
       const response = NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });

@@ -9,6 +9,8 @@ from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from pydantic import TypeAdapter
 
+from data.vector_index import enabled as hybrid_enabled
+
 from .. import approvals
 from ..db import Forbidden, NotFound, teaching_pairs
 from ..model import AgentRequest, ConversationResponse, Draft
@@ -19,6 +21,7 @@ from .dialogue import deadline_from, scope_matches, scope_of
 from .gateway import ModelOutputError, message_text
 from .intent import choose_action, load_examples, route_turn, workflow_for
 from .prompts import conversation_prompt
+from .query_planner import needs_cutoff
 from .state import ConversationState, TurnContext
 from .tool_registry import ToolRegistry, valid_arguments
 from .workflows import prepare_preview
@@ -136,7 +139,7 @@ def context_for(context, pair):
 
 
 def create_conversation_graph(db, model, tools, checkpointer):
-    conversation_tools = create_conversation_tools(db)
+    conversation_tools = create_conversation_tools(db, model)
     registry = ToolRegistry(conversation_tools)
 
     def resolve_context(state: ConversationState, runtime: Runtime[TurnContext]):
@@ -170,6 +173,8 @@ def create_conversation_graph(db, model, tools, checkpointer):
         inherited = state.get("pending_request") or state.get("last_retrieval")
         matched_reply = scope_matches(text, pairs, short_reply=True)
         if inherited and matched_reply:
+            if inherited.get("lesson_id") and any(scope_of(pair) != state.get("active_scope") for pair in matched_reply):
+                inherited = {**inherited, "lesson_id": None}
             return scoped_plan(
                 {"action": inherited["action"], "used_context": True,
                         "note": "Использован запрос из предыдущей реплики."},
@@ -181,7 +186,10 @@ def create_conversation_graph(db, model, tools, checkpointer):
             action = choose_action(model(), text, load_examples()) or "clarify"
             recognizable_search = action == "clarify" and re.search(r"что сдавать|в каком формате", text.casefold())
             if hint.action == action or (hint.action == "retrieval" and recognizable_search):
-                return {"plan": {"action": hint.action, "intent": action, "request": hint.model_dump(mode="json")}}
+                request = hint.model_dump(mode="json")
+                if hint.action == "retrieval" and not hint.instructions:
+                    request["instructions"] = text
+                return {"plan": {"action": hint.action, "intent": action, "request": request}}
 
         scopes = [scope_of(pair) for pair in allowed]
         same_access = scopes == state.get("accessible_scopes")
@@ -271,6 +279,9 @@ def create_conversation_graph(db, model, tools, checkpointer):
             history = [*completed_history(history[:-len(latest)], without_tools=True), *latest]
         elif route not in {"information", "lesson_preparation", "presentation"}:
             history = turn_messages(history)
+        elif db.dsn and hybrid_enabled() and needs_cutoff(state["draft_instructions"]):
+            latest = turn_messages(history)
+            history = [*completed_history(history[:-len(latest)], without_tools=True), *latest]
         messages = [SystemMessage(content=prompt), *(prompt_message(message) for message in history)]
         return {"candidate": model().converse(messages, tools_for_turn, config)}
 
@@ -373,9 +384,13 @@ def create_conversation_graph(db, model, tools, checkpointer):
             if state["route"] == "lesson_preparation" and request.kind == "lecture" and not request.lesson_id and not request.plan_minutes:
                 request = request.model_copy(update={"plan_minutes": 90})
             scope = request.scope.model_dump()
-            sources = turn_sources(outputs, scope)["sources"]
+            prepared_outputs = outputs
+            if db.dsn and hybrid_enabled() and (request.lesson_id or needs_cutoff(request.instructions)):
+                prepared_outputs = [output for output in outputs
+                                    if "sources" in output and output.get("lesson_id") == request.lesson_id]
+            sources = turn_sources(prepared_outputs, scope)["sources"]
             searched = any(output.get("scope") == scope and output.get("status") == "no_evidence"
-                           for output in outputs)
+                           for output in prepared_outputs)
             try:
                 result = prepare_preview(
                     db, runtime.context.teacher_id, request, model,

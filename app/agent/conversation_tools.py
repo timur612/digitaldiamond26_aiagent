@@ -6,11 +6,14 @@ from langchain_core.tools import tool
 from langgraph.prebuilt import ToolRuntime
 from psycopg import Error as PostgresError
 
+from data.vector_index import enabled as hybrid_enabled
+
 from ..db import Database, NotFound
-from ..model import Draft, DraftKind, Identifier, PlanMinutes, Retrieval, Scope, Title
+from ..model import Draft, DraftKind, Identifier, PlanMinutes, Retrieval, Scope, Text, Title
 from ..tools.retrieval import retrieval, search_result, source_by_id
 from ..tools.schedule import get_lesson as lesson_by_id, list_lessons, with_duration
 from .dialogue import deadline_from, normalize, scope_of
+from .query_planner import needs_cutoff
 from .state import TurnContext
 
 SCHEDULE_LIMIT = 50
@@ -56,7 +59,7 @@ def context_scope(runtime: ConversationRuntime):
     return Scope.model_validate(active) if active else None, None
 
 
-def create_conversation_tools(db: Database):
+def create_conversation_tools(db: Database, model):
     @tool
     def get_schedule(
         runtime: ConversationRuntime,
@@ -131,23 +134,36 @@ def create_conversation_tools(db: Database):
 
     @tool
     def search_course(
-        runtime: ConversationRuntime, course_id: Identifier, query: Title, top_k: int = 5,
+        runtime: ConversationRuntime, course_id: Identifier, query: Text, top_k: int = 5,
         group: Identifier | None = None, kind: Literal["lecture", "assignment"] | None = None,
+        lesson_id: Identifier | None = None,
     ) -> dict:
         """Поиск требований, критериев, дедлайнов и учебных материалов внутри курса.
 
         Укажи course_id из get_courses или get_schedule, ключевые слова или название материала в query.
         Если в курсе несколько групп, укажи нужную группу. kind ограничивает поиск лекциями или заданиями.
+        Для конкретного занятия передай lesson_id из расписания. Поиск учтёт его тему и дату.
         """
         scope, error = select_scope(runtime, course_id, group)
         if error:
             return error
-        request = Retrieval(action="retrieval", scope=scope, query=query, kind=kind, limit=max(1, min(top_k, 10)))
+        instructions = runtime.state["draft_instructions"]
+        context = runtime.state["study_context"]
+        if not lesson_id and context.get("scope") == scope and (
+            needs_cutoff(instructions) or runtime.state["route"] in {"lesson_preparation", "presentation"}
+        ):
+            lesson_id = context.get("lesson_id")
+        request = Retrieval(action="retrieval", scope=scope, query=query, kind=kind,
+                            limit=max(1, min(top_k, 10)), lesson_id=lesson_id)
         try:
-            result = retrieval(db, runtime.context.teacher_id, request, include_rubric=True)
+            result = retrieval(db, runtime.context.teacher_id, request, include_rubric=True,
+                               model=model, instructions=instructions)
+        except NotFound:
+            return {"status": "not_found", "error": "Занятие не найдено"}
         except (PostgresError, SQLiteError):
             result = search_result([], unavailable=True)
-        return {"scope": scope, "query": query, "kind": kind, "limit": request.limit, **result}
+        context_key = {"lesson_id": lesson_id} if db.dsn and hybrid_enabled() else {}
+        return {"scope": scope, "query": query, "kind": kind, "limit": request.limit, **context_key, **result}
 
     def open_source(runtime: ConversationRuntime, source_id: str, *, assignment: bool = False):
         scope, error = context_scope(runtime)

@@ -2,9 +2,10 @@ import json
 
 from psycopg.types.json import Json
 
+from data import vector_index
 from data.embeddings import semantic_model
 from data.rag import insert_chunks, insert_semantic
-from data.structure import chunk_blocks, markdown_blocks
+from data.structure import chunk_groups, markdown_blocks
 
 from .db import Conflict
 
@@ -17,11 +18,12 @@ def index_document(connection, document_id, course_id, group_id, kind, title, bo
     )
     version = connection.execute(
         """INSERT INTO document_versions (document_id, version, pipeline_revision, body)
-           VALUES (%s, 1, 'authoring-structure-v2', %s) RETURNING id""",
+           VALUES (%s, 1, 'authoring-parent-child-v1', %s) RETURNING id""",
         (document_id, body),
     ).fetchone()["id"]
-    fragments = insert_chunks(connection, version, title, chunk_blocks(markdown_blocks(body)))
-    if model := semantic_model():
+    groups = chunk_groups(markdown_blocks(body), document_type=kind, count=vector_index.token_count)
+    fragments = insert_chunks(connection, version, title, groups)
+    if not vector_index.enabled() and (model := semantic_model()):
         insert_semantic(connection, model, fragments)
     if kind == "assignment":
         connection.execute("INSERT INTO assignments (id, due_at) VALUES (%s, %s)", (document_id, due_at))
@@ -38,6 +40,18 @@ def index_document(connection, document_id, course_id, group_id, kind, title, bo
                      for ordinal, (name, points) in enumerate(json.loads(rubric).items(), 1)],
                 )
     return version
+
+
+def sync_draft_lesson(connection, draft_id):
+    connection.execute(
+        """UPDATE documents d SET lesson_id = link.lesson_id
+           FROM document_versions v
+           JOIN publications p ON p.document_version_id = v.id
+           JOIN draft_versions dv ON dv.id = p.approval_id
+           JOIN draft_lessons link ON link.draft_id = dv.draft_id
+           WHERE d.id = v.document_id AND dv.draft_id = %s AND d.lesson_id IS DISTINCT FROM link.lesson_id""",
+        (draft_id,),
+    )
 
 
 def assignment_rubric(connection, assignment_id):

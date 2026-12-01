@@ -45,7 +45,9 @@ class Schedule(Input):
 class Retrieval(Input):
     action: Literal["retrieval"]
     scope: Scope
-    query: Title
+    query: Text
+    instructions: Text | None = None
+    lesson_id: Identifier | None = None
     kind: Literal["lecture", "assignment"] | None = None
     limit: int = Field(default=5, ge=1, le=20)
 
@@ -62,6 +64,8 @@ class CourseSource(Input):
     document_id: str | None = None
     document_version: int | None = None
     chunk_id: int | None = None
+    parent_id: int | None = None
+    parent_context: str | None = None
     pages: list[int] = Field(default_factory=list)
     headings: list[str] = Field(default_factory=list)
     relative_path: str | None = None

@@ -33,7 +33,7 @@ def create_action_graph(db: Database, model: Callable[[], LLM] = LLM):
 
     def run_retrieval(state: AgentState):
         request = Retrieval.model_validate(state["request"])
-        return {"result": retrieval(db, state["teacher_id"], request)}
+        return {"result": retrieval(db, state["teacher_id"], request, model=model)}
 
     def run_review(state: AgentState):
         request = Review.model_validate(state["request"])
