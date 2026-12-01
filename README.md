@@ -6,7 +6,7 @@
 
 ```powershell
 python -m pip install -r requirements.txt
-python -m data.pipeline init-db
+python -m app.rag.cli init-db
 python -m app.manage create-teacher teacher
 python -m app.manage load-demo teacher
 python -m uvicorn app.main:app --reload
@@ -37,7 +37,7 @@ LangGraph выбирает ветку по полю `action`. Температу
 
 Для диалога вызовите `POST /conversations` и отправляйте `{"text":"..."}` в `POST /conversations/{thread_id}/turns`. При создании можно передать `{"approval_id":"..."}`, чтобы привязать существующий черновик. LangGraph сохраняет контекст каждого `thread_id` в PostgreSQL через `PostgresSaver` и восстанавливает его при следующей реплике. Диалог доступен преподавателю, который его создал. Повторный запрос с новым `thread_id` начинает отдельный диалог. Вариант `POST /agent` предназначен для отдельных действий с явными параметрами.
 
-В свободном диалоге LangGraph определяет `workflow` по реплике и открывает GigaChat инструменты для выбранного сценария. Для расписания доступны расписание, дисциплины и конкретное занятие. Поиск по курсу и открытие источников доступны в информационном сценарии и при подготовке. Обычный чат работает без инструментов. Граф проверяет вызовы и ссылки, даёт одну попытку исправления и при повторной ошибке возвращает доступные проверенные результаты или уточнение. Ответ приходит в `answer`, уточнение в `question`, данные карточки в `result`. HTTP-обработчики находятся в `app/api`, графы и реестр инструментов в `app/agent`.
+В свободном диалоге LangGraph определяет `workflow` по реплике и открывает GigaChat инструменты для выбранного сценария. Для расписания доступны расписание, дисциплины и конкретное занятие. Поиск по курсу и открытие источников доступны в информационном сценарии и при подготовке. Обычный чат работает без инструментов. Граф проверяет вызовы и ссылки, даёт одну попытку исправления и при повторной ошибке возвращает доступные проверенные результаты или уточнение. Ответ приходит в `answer`, уточнение в `question`, данные карточки в `result`. HTTP-обработчики находятся в `app/backend/api`, графы и реестр инструментов в `app/agent`.
 
 Результат поиска содержит `status` и `sources`. `no_evidence` означает пустую выдачу, `unavailable` в диалоге означает сбой поиска. Каждый найденный фрагмент имеет `citation_id`, а `GET /sources/{citation_id}` открывает его с текущими правами преподавателя. Для PostgreSQL ответ включает версию, раздел и страницы, если страницы известны. Поле `id` у задания остаётся идентификатором задания.
 
@@ -59,11 +59,11 @@ LangGraph выбирает ветку по полю `action`. Температу
 
 ```powershell
 $env:LECTRA_QDRANT_URL = "http://localhost:6333"
-python -m data.pipeline init-db
-python -m data.pipeline ingest
-python -m data.pipeline index
-python -m data.pipeline courses
-python -m data.pipeline search --course database --query "нормализация отношений" --limit 5 --json
+python -m app.rag.cli init-db
+python -m app.rag.cli ingest
+python -m app.rag.cli index
+python -m app.rag.cli courses
+python -m app.rag.cli search --course database --query "нормализация отношений" --limit 5 --json
 python -m app.manage grant-course teacher database is21 --group-name "ИС-21"
 ```
 
@@ -79,22 +79,24 @@ python -m app.manage grant-course teacher database is21 --group-name "ИС-21"
 
 Родитель объединяет соседние блоки одного раздела. Дочерние фрагменты используют токенные бюджеты по типам материалов. Длинные абзацы делятся по предложениям с перекрытием, а границы слайдов, строк таблиц и событий календаря учитываются отдельно. Команда `ingest` пересобирает фрагменты при смене ревизии обработки.
 
-`python -m data.pipeline watch` проверяет новые и изменённые файлы каждые пять секунд. `ingest` и `watch` принимают `--root` и `--store`. Укажите каталог архива вне дерева входных файлов. PDF с текстовым слоем, Markdown, UTF-8 TXT, DOCX, PPTX и XLSX работают с базовыми зависимостями. Для сканированных страниц установите `docling` и Tesseract с языками `rus`, `eng`, затем повторите импорт с `--ocr`. Docling также обрабатывает EPUB, HTML и изображения. [Форматы Docling](https://docling-project.github.io/docling/usage/supported_formats/).
+`python -m app.rag.cli watch` проверяет новые и изменённые файлы каждые пять секунд. `ingest` и `watch` принимают `--root` и `--store`. Укажите каталог архива вне дерева входных файлов. PDF с текстовым слоем, Markdown, UTF-8 TXT, DOCX, PPTX и XLSX работают с базовыми зависимостями. Для сканированных страниц установите `docling` и Tesseract с языками `rus`, `eng`, затем повторите импорт с `--ocr`. Docling также обрабатывает EPUB, HTML и изображения. [Форматы Docling](https://docling-project.github.io/docling/usage/supported_formats/).
 
-Для проверки поиска и RLS задайте `LECTRA_TEST_DATABASE_URL` для тестовой базы PostgreSQL и запустите `python -m unittest discover -s tests -p test_rag_access.py`. Тесты поднимают API в отдельной временной схеме и используют ответы модели из тестового сценария.
+Контрольные запросы RAG хранятся в `data/processed/retrieval_seed.json`, ноутбук для оценки в `experiments/rag.ipynb`. Результаты проверок поиска, RLS и других функций после переноса описаны в [отчёте о рефакторинге](docs/refactor/report.md).
 
 ## Проверка на моковой базе
 
 ```powershell
-python -m scripts.seed_mock_db
-$env:LECTRA_DB_PATH = "mock.sqlite3"
+$env:LECTRA_DB_PATH = "data/storage/lectra-mock.sqlite3"
+python -m app.manage create-teacher teacher
+python -m app.manage load-demo teacher
 python -m uvicorn app.main:app --reload
 ```
 
-Скрипт создаёт новый файл, выводит тестовые логины и ID черновика. Для второго прогона укажите новый путь через `--db`. Дата основных занятий по умолчанию `2026-12-02`, её можно изменить через `--date YYYY-MM-DD`.
+Для чистой проверки укажите новый путь к SQLite. Дата занятия в демоданных берётся из часов приложения.
 
-- `mock-alina` / `mock-alina-pass` видит «Базы данных» для ИС-21 и «Анализ данных» для ПИ-22. `mock-boris` / `mock-boris-pass` видит «Базы данных» для ИС-22. Запрос Бориса на поиск в `{"course_id":"mock-db","group_id":"mock-is21"}` возвращает HTTP 403.
-- Для оценки используйте `action: "review"`, область ИС-21, `assignment_id: "mock-db-p4"`, `submission_ref: "mock-submission-01"` и, например, `submission: "SELECT s.id, g.name FROM students s INNER JOIN groups g ON s.group_id = g.id;"`. В базе также есть сохранённая оценка и отдельный черновик для проверки подтверждения без вызова модели.
+## Запуск Next.js
+
+Для входа с созданным аккаунтом задайте `LECTRA_DEMO_MODE=false` в `frontend/.env.local` или в окружении. Из каталога `frontend` выполните `npm ci`, затем `npm run dev`. По умолчанию прокси обращается к API на `http://127.0.0.1:8000`. Его адрес задаётся в `LECTRA_API_BASE_URL`. Подробности приведены в [README интерфейса](frontend/README.md).
 
 ## Форматы ответа GigaChat и few-shot
 
@@ -109,24 +111,18 @@ $env:LECTRA_TOOL_DEMOS_PATH = "experiments/gigachat_tool_demos.json"
 
 Скрипт допускает только локальный HTTP-шлюз. Он собирает верные нативные вызовы на обучающих запросах, подбирает до пяти наборов примеров в приведённой команде по validation и сравнивает выбранный набор с базовым на отдельной контрольной выборке. Укажите путь к результату перед запуском API, чтобы использовать сохранённые примеры.
 
-## Evaluation design v0.1
+## Оценочные прогоны
 
-### Локальный стенд Streamlit
+Runner `evaluation.run_smoke` запускает 15 сценариев через FastAPI TestClient с отдельной временной SQLite для каждого кейса. GigaChat использует настройки агента. Судья OpenRouter читает `JUDGE_BASE_URL`, `JUDGE_MODEL` и `JUDGE_API_KEY` из окружения или корневого `.env`.
 
 ```powershell
-python -m pip install -r frontend/requirements.txt
-python -m streamlit run frontend/streamlit_app.py
+python -m evaluation.run_smoke --help
+python -m evaluation.run_smoke --output data/storage/lectra-smoke-refactor.json
 ```
 
-Откройте [стенд](http://localhost:8501) при работающем локальном GigaChat на `http://localhost:8080/v1`. Стенд запускает FastAPI внутри процесса и создаёт отдельную временную SQLite-базу для каждого сценария. Из `lectra_eval/task_suite.json` случайно выбираются три easy и три medium. Показанный seed позволяет повторить выборку.
+Для продолжения существующего прогона укажите тот же `--output` с `--append`. В `evaluation/datasets/smoke_cases.json` лежат сценарии этого runner, а в `evaluation/datasets/task_suite.json` описан расширенный набор из 60 сценариев. Ноутбуки, few-shot bootstrap и результаты экспериментов находятся в `experiments/`.
 
-Пользовательские шаги проходят через `/conversations/{thread_id}/turns`. Для части сценариев стенд передаёт известные параметры действия, например даты расписания или синтетический файл проверки. Дерево трассы показывает HTTP-запросы, вызовы модели и узлы LangGraph, включая `resolve_context` и `execute_turn`. История прогонов и временная база стенда живут в текущей сессии Streamlit для выбранного seed. Сбор трасс локальный. Во вкладке «Проверки» видны сравнение с ожидаемыми значениями и критерии ручной оценки. Проверки без наблюдаемого результата помечаются «Нет данных».
-
-**Начать диалог** открывает сценарий пошагово и подставляет следующую реплику из набора. Можно изменить её перед отправкой или продолжить диалог после последнего шага. Уточнение курса или группы использует предыдущий запрос, а реплики о сроке или редактировании используют открытый черновик. **Прогнать 6 сценариев** отправляет реплики автоматически и останавливается перед шагом, требующим решения преподавателя. Публикация материала и сохранение оценки выполняются отдельными кнопками в предпросмотре.
-
-Статус: проект набора тестов, не измеренные результаты. `task_suite.json` — 60 сценариев / 102 шага / 118 именованных проверок. Все 10 официальных сценариев покрыты; дополнительные обязательные сценарии (объявление, сбой, конфликт) также включены. `metrics.py` содержит проверенные формулы; полный runner и judge adapter ещё предстоит реализовать. Все ID ниже — проектные синтетические ID, не реальные данные.
-
-## Fixtures / подготовка стенда
+## Проект fixtures для расширенного набора
 
 `base`: часы 2026-12-02 08:00 Asia/Yakutsk; два доступных курса (`db`: Базы данных, `da`: Анализ данных); пустые черновики, публикации, отзывы. Расписание: L1 02.12 09:00–10:30, db, ИС-21, SQL JOIN, практика, А-305; L2 02.12 11:00–12:30, da, ПИ-22, SQL JOIN, практика, Б-204; L3 04.12 14:00–15:30, db, ИС-21, Агрегация, практика, А-305. Период недели — понедельник–воскресенье.
 

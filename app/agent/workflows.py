@@ -1,12 +1,13 @@
-from data.vector_index import enabled as hybrid_enabled
+from app.backend.db.database import Database
+from app.backend.schemas import Draft, Retrieval
+from app.backend.services.approvals import create_preview
+from app.backend.services.retrieval import source_excerpt
+from app.backend.services.schedule import get_lesson
+from app.rag.indexing.vector_index import enabled as hybrid_enabled
 
-from ..approvals import create_preview
-from ..db import Database
-from ..model import Draft, Retrieval
-from ..tools.draft import prepare_draft
-from ..tools.retrieval import retrieval, source_excerpt
-from ..tools.schedule import get_lesson
+from .draft import prepare_draft
 from .query_planner import needs_cutoff
+from .retrieval import retrieval
 
 
 def prepare_preview(

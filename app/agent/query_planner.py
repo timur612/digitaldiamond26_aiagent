@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from ..model import Input
+from app.backend.schemas import Input
 from .gateway import LLM, ModelError
 
 LOG = logging.getLogger(__name__)

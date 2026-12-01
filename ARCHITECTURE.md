@@ -1,68 +1,52 @@
-# Lectra AI — Architecture RFC 001
+# Архитектура Lectra AI
 
-Status: proposed, not implemented. Requirements source: competition PDF, sections 2–6.
+Lectra AI — модульный монолит. Веб-интерфейс Next.js обращается к FastAPI через серверный прокси. Запуск приложения и сборка зависимостей находятся в `app/main.py`. Здесь создаётся граф действий и поднимаются граф диалога с checkpointer и фоновые задачи экспорта и индексации.
 
-## Runtime
+## Модули
 
-Next.js + TypeScript workspace; FastAPI modular monolith; PostgreSQL; Docker Compose. LangGraph optional as orchestration implementation. Production agent uses contest gateway only, model ai-sage/GigaChat3-10B-A1.8B. First probe tools/tool_calls, response_format, context and rate limits; fallback to constrained JSON validated with Pydantic and bounded retries. BM25 first; hybrid embeddings only if permitted. No SQL execution from student uploads.
+| Путь | Ответственность |
+| --- | --- |
+| `app/agent/` | LangGraph, шлюз GigaChat, маршрутизация, prompts, состояние, планирование поиска, генерация черновиков и отзывов. В `tools/` находятся схемы, адаптеры и списки инструментов по сценариям. |
+| `app/backend/api/` | HTTP-маршруты, ошибки, загрузка файлов и передача запроса графам или сервисам. |
+| `app/backend/db/` | Фабрика PostgreSQL-подключений, SQLite для локальных проверок, общие запросы и PostgreSQL-операции с пользовательскими данными. |
+| `app/backend/services/` | Расписание, каталог материалов, доступ к источникам, история диалога, HITL, публикации, отзывы, экспорт календаря и PPTX. Схемы запросов и результатов находятся в `app/backend/schemas.py`, сессии в `app/backend/auth.py`. |
+| `app/rag/` | Извлечение структуры, очистка и чанкинг в `ingestion/`, эмбеддинги, Qdrant и ранжирование в `indexing/`, поисковые запросы и расширение родительского контекста в `retrieval.py`. |
+| `data/` | SQL-схема, оригиналы, промежуточные данные, кэши и файлы экспорта. |
+| `evaluation/` | E2E-runner, синтетические fixtures, метрики, наборы из 15 и 60 сценариев. |
+| `experiments/` | Ноутбуки, few-shot bootstrap и результаты экспериментов. |
 
 ```mermaid
 flowchart TD
-  UI[Teacher workspace] --> API[FastAPI / auth]
-  API --> A[Agent orchestrator / GigaChat]
-  A --> P[Policy and tool registry]
-  P --> S[Schedule]
-  P --> R[Course evidence retrieval]
-  P --> D[Drafts and revisions]
-  P --> F[Artifact and review services]
-  UI --> C[Confirm displayed revision]
-  C --> W[Publication service: ACL + version + idempotency]
-  S --> DB[(PostgreSQL)]
-  R --> DB
-  D --> DB
-  F --> DB
-  W --> DB
-  API --> T[Redacted traces]
-  P --> T
-  W --> T
+    UI[Next.js] --> API[FastAPI]
+    API --> Agent[LangGraph и GigaChat]
+    API --> Backend[Сервисы backend]
+    Agent --> Tools[Инструменты агента]
+    Agent --> Backend
+    Tools --> Backend
+    Backend --> RAG[Обработка и поиск RAG]
+    Backend --> DB[(PostgreSQL / SQLite)]
+    RAG --> DB
+    RAG --> Qdrant[(Qdrant)]
 ```
 
-Agent chooses allowlisted tools and parameters; backend validates types and authorizes from authenticated principal (never from model). State machine: resolve context -> clarify or call tools -> retrieve evidence -> synthesize structured response -> validate -> save draft or return result. Bound tool steps/retries/time budget. Tool errors are typed, not empty lists. No requirement claims without evidence; mark user-provided facts and proposed examples separately. Exact dates calculated using injected Clock and Asia/Yakutsk.
+API передаёт аутентифицированного преподавателя в графы и сервисы. Инструменты подготавливают типизированные запросы и используют те же сервисы расписания и источников. Планировщик принадлежит агенту. Сервис доступа применяет ACL и передаёт готовый поисковый запрос в RAG. Модули бизнес-логики работают со схемами данных и БД. Связь с графами и моделью проходит через API и сценарии агента.
 
-## Entities
+## PostgreSQL и SQLite
 
-Teacher, Course, Enrollment/ACL, Lesson, Document, DocumentVersion, EvidenceFragment, Assignment, Session, Draft, DraftRevision, PreviewConfirmation, Publication, Artifact, Submission, Review, TraceEvent. Draft revisions are immutable; version/content digest and source revisions pinned in preview. Confirmation binds authenticated teacher/session, course/group, draft/revision/hash and expiry. Confirm endpoint checks ACL again and locks revision; invalidated on edit/cancel; committed retry returns same publication ID, with DB unique key on draft+revision and idempotency key. For external LMS use outbox/reconciliation; MVP local publication ledger. Log only permitted IDs/statuses; eval artifacts separately with synthetic data.
+Фабрика в `app/backend/db/connection.py` используется API, CLI и PostgreSQL-checkpointer. API сохраняет адаптацию позиционных и именованных параметров общих SQL-запросов. Чтение выполняется в транзакции `REPEATABLE READ READ ONLY`, запись использует настройки PostgreSQL по умолчанию. CLI открывает autocommit-соединение и задаёт границы транзакций у отдельных операций. Checkpointer использует отдельное autocommit-соединение с исходными настройками подготовки выражений. Инициализация применяет `data/schema.sql`, затем выполняет setup LangGraph под той же advisory-блокировкой.
 
-## API contract (proposal)
+SQLite выбирается через `LECTRA_DB_PATH`. Предварительные тесты и оценочный runner используют временные файлы SQLite. Поиск и открытие источника в PostgreSQL переключаются на роль `lectra_rag_reader` и устанавливают область преподавателя внутри транзакции.
 
-- POST /sessions; POST /sessions/{id}/messages (SSE or JSON with answer, citations, cards, action requests, trace ID)
-- GET /schedule; GET /courses/{id}/sources/{fragment}; GET /drafts; PATCH /drafts/{id} with expected version
-- POST /drafts/{id}/preview; POST /confirmations/{id}/confirm; POST /confirmations/{id}/cancel
-- GET /publications; GET /artifacts/{id}/download; POST /submissions
-- Internal test-only endpoints for reset/faults/snapshots, disabled in production.
+## HTTP и подтверждение действий
 
-## Repo layout
+Текущий диалог запускается через `POST /conversations` и `POST /conversations/{thread_id}/turns`. Отдельные действия выполняются через `POST /agent`. FastAPI публикует действующий контракт в `/openapi.json` и `/docs`.
 
-```
-apps/web/                 # teacher UI + evaluation dashboard
-apps/api/lectra/
-  agent/                  # graph, prompts, state, gateway
-  tools/                  # registry, typed contracts
-  domain/                 # permissions, versions, publication
-  retrieval/              # BM25, optional embeddings, evidence
-  artifacts/              # PPTX, SQL text, lesson documents
-  reviews/                # static analysis, rubric, feedback
-  observability/          # redacted traces
-  api/                    # REST/SSE
-fixtures/                 # synthetic docs, lessons, submissions
- evals/                   # suite, adapters, judges, metrics, reports
- tests/                   # unit, integration, UI e2e
-```
+Для генерации и оценки агент сохраняет предпросмотр. Сервис подтверждения заново проверяет права и состояние предпросмотра в транзакции. Редактирование закрывает предыдущий предпросмотр и создаёт новую версию. Повторное подтверждение возвращает уже сохранённый результат. Экспорт презентации выполняет фоновый worker из сохранённой версии черновика.
 
-## Milestones
+## Импорт и поиск
 
-0. Capability probe and rules confirmation. 1. Fixtures, DB and typed tools; official baseline; unit and integration tests. 2. Evidence retrieval and multi-turn context; draft workflow; publication transactions. 3. Editable artifacts and feedback, official UI E2E. 4. 60 scenario eval, independent judge calibration, ablations, holdout. 5. Source panel, one-click lesson pack, synthetic learning analytics, polished demo. Keep product features outside critical path until mandatory baseline passes.
+`python -m app.rag.cli` объединяет команды `init-db`, `ingest`, `watch`, `index`, `courses` и `search`. При веб-загрузке и файловом импорте используются общие парсеры, версии документов и связи фрагментов. Корневые каталоги `data/raw` и `data/storage` сохраняют свои пути.
 
-## Evaluation experiment
+При включённом Qdrant поиск объединяет dense Giga Embeddings и BM25 через RRF. BGE ранжирует кандидатов, после чего RAG добавляет родительский контекст. Ссылка `citation_id` указывает на дочерний фрагмент конкретной версии. При поиске по пройденным темам обе ветки учитывают дату занятия. Без Qdrant доступен прежний профиль PostgreSQL.
 
-A: prompt-only text baseline on read/generation tasks (unsupported actions honestly fail or N/A on a separately reported subset). B: tool-calling agent, lexical retrieval, shared non-bypassable security policy. C: B + structured state, grounding/validation and workflows. D: C + hybrid retrieval if allowed. Compare matched supported subsets, same model and budgets; safety never disabled in live app. Report failures, latency, token cost, p50/p95, pass@k and pass^k, claim grounding and coverage. Use locked holdout to prevent overfitting. No measured results yet.
+Команды запуска и настройки приведены в [README.md](README.md). Карта переносов и результаты проверок собраны в [отчёте о рефакторинге](docs/refactor/report.md).

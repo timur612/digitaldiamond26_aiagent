@@ -23,7 +23,7 @@ Lectra AI — рабочее пространство преподавателя
 - Интегрирован пайплайн **query planner → Qdrant dense + PostgreSQL BM25 → RRF → BGE@50 → parent-child из PostgreSQL**. Dense-поиск использует Giga Embeddings, BGE-reranker-v2-m3 ранжирует до 50 кандидатов на запрос.
 - Новый промпт планировщика получает полную просьбу преподавателя, тему и контекст занятия. Он выбирает прямой запрос, переформулировку или декомпозицию. В запросах только по пройденным темам обе ветки поиска используют дату занятия как границу. В выдачу входят материалы с подтверждённой датой до этой границы включительно.
 - Чанкинг объединяет разбор структуры PDF с токенными профилями по типам материалов. Дочерние фрагменты сохраняют разделы, страницы и координаты исходных блоков. Длинная проза делится по предложениям с перекрытием. Слайды, строки таблиц и события календаря получают собственные границы.
-- В ранжировании участвуют дочерние чанки из `chunks`. После него по связи с `chunk_parents` добавляется родительский контекст. Ссылка `citation_id` открывает точный фрагмент конкретной версии. Команда `data.pipeline index` добавляет родительские связи для старых активных чанков с сохранением их идентификаторов.
+- В ранжировании участвуют дочерние чанки из `chunks`. После него по связи с `chunk_parents` добавляется родительский контекст. Ссылка `citation_id` открывает точный фрагмент конкретной версии. Команда `python -m app.rag.cli index` добавляет родительские связи для старых активных чанков с сохранением их идентификаторов.
 
 ### Загрузка и индексация материалов
 
@@ -40,19 +40,19 @@ Lectra AI — рабочее пространство преподавателя
 
 | Путь | Назначение |
 | --- | --- |
-| [app/api/http.py](app/api/http.py), [app/agent/](app/agent/) | FastAPI, типизированные действия `/agent`, диалоги `/conversations`, промпты, наборы инструментов и шлюз GigaChat. |
-| [data/pipeline.py](data/pipeline.py), [data/structure.py](data/structure.py), [data/rag.py](data/rag.py), [data/vector_index.py](data/vector_index.py) | Импорт, чанкинг, поиск, родительские связи и индекс Qdrant. |
-| [app/materials.py](app/materials.py), [app/material_index.py](app/material_index.py) | Каталог, загрузка, сохранение метаданных и повтор индексации. |
-| [app/tools/schedule.py](app/tools/schedule.py), [app/calendar_export.py](app/calendar_export.py) | Чтение и редактирование расписания, экспорт XLSX-плана в iCalendar. |
+| [app/backend/api/http.py](app/backend/api/http.py), [app/agent/](app/agent/) | FastAPI, типизированные действия `/agent`, диалоги `/conversations`, промпты, наборы инструментов и шлюз GigaChat. |
+| [app/rag/](app/rag/) | Импорт, чанкинг, поиск, родительские связи и индекс Qdrant. |
+| [materials.py](app/backend/services/materials.py), [material_index.py](app/backend/services/material_index.py) | Каталог, загрузка, сохранение метаданных и повтор индексации. |
+| [schedule.py](app/backend/services/schedule.py), [calendar_export.py](app/backend/services/calendar_export.py) | Чтение и редактирование расписания, экспорт XLSX-плана в iCalendar. |
 | [frontend/](frontend/), [data/schema.sql](data/schema.sql) | Веб-интерфейс и схема PostgreSQL. |
 | [experiments/rag.ipynb](experiments/rag.ipynb), [experiments/gigachat_exp.ipynb](experiments/gigachat_exp.ipynb) | Эксперименты с поиском и вызовами инструментов. Контрольная выборка RAG содержит 14 запросов в `data/processed/retrieval_seed.json`. |
-| [lectra_eval/](lectra_eval/), [frontend_streamlitlab/](frontend_streamlitlab/) | Набор из 60 оценочных сценариев, метрики и локальный стенд Streamlit. |
+| [evaluation/](evaluation/) | Runner для 15 сценариев, расширенный набор из 60 сценариев, метрики и синтетические fixtures. |
 
 ## Запуск и проверка
 
 - Настройки API берутся из `.env`. Для PostgreSQL нужен `LECTRA_DATABASE_URL`, для гибридного RAG — `LECTRA_QDRANT_URL`. Коллекция приложения по умолчанию — `lectra_giga_1763d603_v1`. Для GigaChat задаются `LLM_BASE_URL` и при необходимости `API_KEY`.
-- Из корня проекта примените схему командой `python -m data.pipeline init-db` и запустите API через `python -m uvicorn app.main:app --reload`. Для запуска Next.js выполните `npm run dev` в `frontend`. Для входа в основной профиль установите `LECTRA_DEMO_MODE=false` в `frontend/.env.local`. Подробности в [README.md](README.md).
+- Из корня проекта примените схему командой `python -m app.rag.cli init-db` и запустите API через `python -m uvicorn app.main:app --reload`. Для запуска Next.js выполните `npm run dev` в `frontend`. Для входа в основной профиль установите `LECTRA_DEMO_MODE=false` в `frontend/.env.local`. Подробности в [README.md](README.md).
 - Локальные исходники берутся из `data/raw/`. Оригиналы по умолчанию хранятся в `data/storage/originals/`, экспорт презентаций — в `data/storage/artifacts/`. CLI поддерживает `ingest`, `watch`, `index`, `courses` и `search`.
 - Последняя проверка прошла на 24 тестах Python и проверке TypeScript. На локальных PostgreSQL и Qdrant подтверждена индексация новой загрузки до первого поиска. На плане М‑ЦГ‑26 проверен экспорт 18 событий. На примере семинара 6 гибридный поиск вернул финансовые коэффициенты и HHI с текущего и предыдущего занятий.
 
-Для повторной проверки Python задайте `LECTRA_TEST_DATABASE_URL` и выполните `python -m unittest discover -s tests`. Для TypeScript выполните `npm run typecheck` в `frontend`.
+Условия проверок Python приведены в [отчёте о рефакторинге](docs/refactor/report.md). Для TypeScript выполните `npm run typecheck` в `frontend`.

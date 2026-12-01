@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage
 from langgraph.channels import UntrackedValue
 from langgraph.graph import MessagesState
 
-from ..model import ConversationTurn
+from app.backend.schemas import ConversationTurn
 from .intent import Route
 
 

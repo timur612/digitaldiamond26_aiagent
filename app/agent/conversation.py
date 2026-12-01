@@ -9,21 +9,21 @@ from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from pydantic import TypeAdapter
 
-from data.vector_index import enabled as hybrid_enabled
+from app.backend.db.database import Forbidden, NotFound, teaching_pairs
+from app.backend.schemas import AgentRequest, ConversationResponse, Draft
+from app.backend.services import approvals
+from app.backend.services.retrieval import NO_EVIDENCE, SEARCH_UNAVAILABLE, search_result, source_excerpt
+from app.rag.indexing.vector_index import enabled as hybrid_enabled
 
-from .. import approvals
-from ..db import Forbidden, NotFound, teaching_pairs
-from ..model import AgentRequest, ConversationResponse, Draft
-from ..tools.draft import revise_content
-from ..tools.retrieval import NO_EVIDENCE, SEARCH_UNAVAILABLE, search_result, source_excerpt
-from .conversation_tools import create_conversation_tools
 from .dialogue import deadline_from, scope_matches, scope_of
+from .draft import revise_content
 from .gateway import ModelOutputError, message_text
 from .intent import choose_action, load_examples, route_turn, workflow_for
 from .prompts import conversation_prompt
 from .query_planner import needs_cutoff
 from .state import ConversationState, TurnContext
-from .tool_registry import ToolRegistry, valid_arguments
+from .tools.conversation import create_conversation_tools
+from .tools.registry import ToolRegistry, valid_arguments
 from .workflows import prepare_preview
 
 REQUEST = TypeAdapter(AgentRequest)

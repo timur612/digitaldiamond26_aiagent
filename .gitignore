@@ -5,3 +5,5 @@ __pycache__/
 *.sqlite3-*
 data/raw/
 data/storage/
+AGENT.md
+TASK.md
