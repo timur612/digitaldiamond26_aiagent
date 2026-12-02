@@ -6,22 +6,25 @@ from threading import Event, Thread
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from langchain_core.runnables import RunnableConfig
+from starlette.concurrency import run_in_threadpool
 
 from .agent.actions import create_action_graph
 from .agent.checkpoints import conversation_checkpointer, setup_checkpoints
 from .agent.conversation import create_conversation_graph
 from .agent.gateway import LLM
+from .agent.intent import routing_model
 from .backend.api.http import register_routes
 from .backend.clock import lesson_time
 from .backend.db.database import Database
 from .backend.services import exports, material_index
-from .rag.indexing.vector_index import enabled as vector_index_enabled
+from .rag.indexing import embeddings, vector_index
 
 __all__ = ["app", "create_app"]
 
 
 def create_app(
     db: Database | None = None, model: Callable[[], LLM] = LLM, *,
+    router: Callable[[], LLM] = routing_model,
     agent_config: Callable[[], RunnableConfig] | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
@@ -33,11 +36,17 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db.initialize(setup_checkpoints=setup_checkpoints)
+        hybrid = db.dsn and vector_index.enabled()
+        if hybrid:
+            await run_in_threadpool(vector_index.preload_models)
+        elif db.dsn and (semantic_model := embeddings.semantic_model()):
+            await run_in_threadpool(embeddings.encoder, semantic_model)
+
         with conversation_checkpointer(db) as checkpointer:
-            app.state.conversation_graph = create_conversation_graph(db, model, graph, checkpointer)
+            app.state.conversation_graph = create_conversation_graph(db, model, graph, checkpointer, router=router)
             stop = Event()
             workers = [Thread(target=exports.run_export_worker, args=(db, stop), daemon=True, name="pptx-worker")]
-            if db.dsn and vector_index_enabled():
+            if hybrid:
                 workers.append(Thread(target=material_index.run_worker, args=(db, stop), daemon=True, name="qdrant-worker"))
             for worker in workers:
                 worker.start()

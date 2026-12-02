@@ -8,7 +8,7 @@ from app.rag.indexing.embeddings import VECTOR, embed
 
 from ..db import repositories as postgres
 from ..db.connection import PostgresConnection
-from ..db.database import Database, NotFound, require_scope
+from ..db.database import SQLITE_ACTIVE_DOCUMENT, Database, NotFound, require_scope
 from ..schemas import CourseSource, Retrieval, RetrievalResult, Scope
 from .schedule import list_lessons
 
@@ -16,6 +16,9 @@ LOG = logging.getLogger(__name__)
 MIN_SCORE = 0.24
 NO_EVIDENCE = "В материалах курса не нашлось совпадений. Попробуйте уточнить тему или название."
 SEARCH_UNAVAILABLE = "Поиск по материалам курса временно недоступен."
+SQLITE_SHARED_DOCUMENT = """EXISTS (
+    SELECT 1 FROM material_uploads m WHERE m.document_id = d.id AND json_type(m.manifest, '$.group') = 'null'
+)"""
 
 
 def set_rag_reader(connection: PostgresConnection, teacher_id: int, scope: Scope | None):
@@ -100,10 +103,12 @@ def search_course(
         require_scope(connection, teacher_id, request.scope)
         connection.create_function("similarity", 1, score, deterministic=True)
         rows = connection.execute(
-            """WITH scoped AS MATERIALIZED (
-                   SELECT id, course_id, group_id, kind, title, body, due_at, similarity(embedding) AS score, rubric
-                   FROM documents
-                   WHERE course_id = ? AND group_id = ? AND (? IS NULL OR kind = ?) AND length(trim(body)) > 0
+            f"""WITH scoped AS MATERIALIZED (
+                   SELECT id, course_id, CASE WHEN {SQLITE_SHARED_DOCUMENT} THEN NULL ELSE group_id END AS group_id,
+                          kind, title, body, due_at, similarity(embedding) AS score, rubric
+                   FROM documents d
+                   WHERE course_id = ? AND (group_id = ? OR {SQLITE_SHARED_DOCUMENT})
+                     AND (? IS NULL OR kind = ?) AND length(trim(body)) > 0 AND {SQLITE_ACTIVE_DOCUMENT}
                )
                SELECT * FROM scoped WHERE score >= ? ORDER BY score DESC, id LIMIT ?""",
             (request.scope.course_id, request.scope.group_id, request.kind, request.kind, MIN_SCORE, request.limit),
@@ -138,16 +143,18 @@ def source_by_id(db: Database, teacher_id: int, source_id: str, *, scope: Scope 
                 raise NotFound("Источник не найден")
             source["rubric"] = rubric_json(connection, source) if source.pop("is_current") else None
             return CourseSource.model_validate(source).model_dump(exclude_unset=True)
-        query = (
-            """SELECT id, documents.course_id, documents.group_id, kind, title, body, rubric, due_at
-               FROM documents JOIN teaching_access USING (course_id, group_id)
-               WHERE teaching_access.teacher_id = ? AND id = ?"""
-        )
-        params = (teacher_id, source_id)
-        if scope is not None:
-            query += " AND documents.course_id = ? AND documents.group_id = ?"
-            params += (scope.course_id, scope.group_id)
-        row = connection.execute(query, params).fetchone()
+        row = connection.execute(
+            f"""SELECT d.id, d.course_id, CASE WHEN {SQLITE_SHARED_DOCUMENT} THEN NULL ELSE d.group_id END AS group_id,
+                       d.kind, d.title, d.body, d.rubric, d.due_at
+                FROM documents d WHERE d.id = :source AND (:course IS NULL OR d.course_id = :course)
+                  AND {SQLITE_ACTIVE_DOCUMENT} AND EXISTS (
+                      SELECT 1 FROM teaching_access t WHERE t.teacher_id = :teacher AND t.course_id = d.course_id
+                        AND (t.group_id = d.group_id OR {SQLITE_SHARED_DOCUMENT})
+                        AND (:group_id IS NULL OR t.group_id = :group_id)
+                  )""",
+            {"source": source_id, "teacher": teacher_id, "course": scope.course_id if scope else None,
+             "group_id": scope.group_id if scope else None},
+        ).fetchone()
     if row is None:
         raise NotFound("Источник не найден")
     return CourseSource.model_validate(dict(row, citation_id=row["id"])).model_dump(exclude_unset=True)

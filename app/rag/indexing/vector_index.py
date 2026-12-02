@@ -61,6 +61,13 @@ def cross_encoder():
     return CrossEncoder(BGE_ID, revision=BGE_REVISION, device=device(), max_length=1024, activation_fn=Identity())
 
 
+def preload_models() -> None:
+    with MODEL_LOCK:
+        tokenizer()
+        encoder()
+        cross_encoder()
+
+
 def encode(texts):
     with MODEL_LOCK:
         vectors = encoder().encode(texts, batch_size=16, normalize_embeddings=True, show_progress_bar=False)

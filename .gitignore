@@ -4,6 +4,10 @@ __pycache__/
 *.sqlite3
 *.sqlite3-*
 data/raw/
-data/storage/
+data/storage/*
+!data/storage/templates/
+data/storage/templates/*
+!data/storage/templates/lectra_presentation_reference.pptx
+!data/storage/templates/lectra_slide_layouts.json
 AGENT.md
 TASK.md

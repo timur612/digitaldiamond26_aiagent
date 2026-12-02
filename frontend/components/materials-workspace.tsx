@@ -1,13 +1,12 @@
 "use client";
 
-import { CheckCircle2, Download, FileText, LoaderCircle, Upload } from "lucide-react";
+import { BookOpen, CheckCircle2, Download, FileText, LoaderCircle, Upload, UsersRound } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, errorText, type Material, type MaterialMetadata } from "@/lib/api";
 import { formatDay } from "@/lib/dates";
 import type { Course, Teacher } from "@/lib/types";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
-import { SourcePreview } from "./agent-results";
 import { Dialog, ErrorState, IconBox, Select, Skeleton } from "./shared";
 
 const types: Record<string, string> = {
@@ -23,6 +22,12 @@ const materialStatus = {
   pending: "сохранён. Индексация в Qdrant ожидает повтора.",
   searchable: "добавлен в поиск.",
   no_text: "сохранён. Текст для поиска не найден.",
+};
+const processingStatus = {
+  indexed: "Готов к поиску",
+  pending: "Текст извлечён · Индексация в очереди",
+  searchable: "Готов к поиску",
+  no_text: "Файл сохранён · Текст не найден",
 };
 
 export function MaterialsWorkspace({ teacher }: { teacher: Teacher }) {
@@ -55,10 +60,9 @@ function MaterialCatalog({ scope }: { scope: Course }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.materials>>>();
   const [error, setError] = useState<string>();
   const [revision, retry] = useState(0);
-  const [showForm, setShowForm] = useState(false);
+  const [uploadTo, setUploadTo] = useState<"shared" | "group">();
   const [saved, setSaved] = useState<Material>();
-  const [preview, setPreview] = useState<Material>();
-  const [exporting, setExporting] = useState<string>();
+  const [exporting, setExporting] = useState<{ id: string; calendar: boolean }>();
   const [exportError, setExportError] = useState<string>();
   const { course_id, group_id } = scope;
   const pending = data?.materials.some(item => item.index_status === "pending") ?? false;
@@ -88,18 +92,19 @@ function MaterialCatalog({ scope }: { scope: Course }) {
       ...current, materials: [material, ...current.materials.filter(item => item.id !== material.id)],
     });
     setSaved(material);
-    setShowForm(false);
+    setUploadTo(undefined);
   }
 
-  async function downloadPlan(material: Material) {
+  async function download(material: Material, calendar = false) {
     setExportError(undefined);
-    setExporting(material.id);
+    setExporting({ id: material.id, calendar });
     try {
-      const file = await api.calendarPlan(scope, material.id);
+      const file = await (calendar ? api.calendarPlan(scope, material.id) : api.materialFile(scope, material.id));
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${material.filename?.replace(/\.xlsx$/i, "") ?? "calendar-plan"}.ics`;
+      const name = material.filename?.split(/[\\/]/).pop() || `${material.title}.${material.format}`;
+      link.download = calendar ? `${name.replace(/\.xlsx$/i, "")}.ics` : name;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (reason) {
@@ -110,59 +115,70 @@ function MaterialCatalog({ scope }: { scope: Course }) {
   }
 
   const currentSaved = data?.materials.find(item => item.id === saved?.id) ?? saved;
+  const sections = [
+    { id: "shared", title: "Общие материалы", subtitle: "Для всех групп дисциплины", icon: BookOpen },
+    { id: "group", title: `Материалы группы ${scope.study_group}`, subtitle: "", icon: UsersRound },
+  ] as const;
   return <>
-    <div className="materials-toolbar">
-      {data && <span className="muted">{data.materials.length} в каталоге</span>}
-      <Button onClick={() => { setShowForm(true); setSaved(undefined); }} disabled={!data}>
-        <Upload size={17} />Загрузить материал
-      </Button>
-    </div>
     {currentSaved && <p className="materials-success" role="status"><CheckCircle2 size={18} />
       «{currentSaved.title}» {materialStatus[currentSaved.index_status]}
     </p>}
     {exportError && <ErrorState message={exportError} />}
     {error && <ErrorState message={error} retry={() => { setError(undefined); retry(value => value + 1); }} />}
     {!data && !error && <Skeleton className="context-skeleton" />}
-    {data?.materials.length === 0 && <Card className="materials-empty">
-      <IconBox><FileText size={22} /></IconBox><strong>Материалов пока нет</strong>
-      <span className="muted">Можно загрузить PDF, PPTX, DOCX или TXT.</span>
-    </Card>}
-    {!!data?.materials.length && <ul className="material-list" aria-label="Загруженные материалы">
-      {data.materials.map(item => <li key={item.id}>
-        <IconBox><FileText size={19} /></IconBox>
-        <div className="material-summary">
-          <strong>{item.title}</strong>
-          <span className="muted">{[
-            item.filename, item.manifest.id, types[item.manifest.type ?? ""],
-            item.taught_on && formatDay(item.taught_on, { day: "numeric", month: "short", year: "numeric" }),
-            item.version > 1 && `Версия ${item.version}`,
-            !item.citation_id && "Без текста для поиска",
-          ].filter(Boolean).join(" · ")}</span>
-          {!!item.manifest.topic_tags?.length && <div className="material-tags">
-            {item.manifest.topic_tags.map(tag => <span key={tag}>{tag}</span>)}
-          </div>}
-          {item.index_status === "pending" && <span className="muted">Ожидает индексации в Qdrant</span>}
-        </div>
-        <span className="material-format">{item.format.toUpperCase()}</span>
-        <div className="material-row-actions">
-          {item.manifest.type === "calendar_plan" && item.format === "xlsx" && <Button variant="outline" size="sm"
-            disabled={Boolean(exporting)} onClick={() => void downloadPlan(item)}>
-            {exporting === item.id ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать .ics
-          </Button>}
-          {item.citation_id && <Button variant="outline" size="sm" onClick={() => setPreview(item)}>Открыть фрагмент</Button>}
-        </div>
-      </li>)}
-    </ul>}
-    {showForm && data && <MaterialForm scope={scope} limit={data.max_file_mb}
+    {data && sections.map(({ id, title, subtitle, icon: Icon }) => {
+      const shared = id === "shared";
+      const items = data.materials.filter(item => shared ? item.group_id === null : item.group_id === group_id);
+      return <section className="materials-section" key={id} aria-labelledby={`materials-${id}`}>
+        <header className="materials-section-heading">
+          <IconBox tone={shared ? "indigo" : "teal"}><Icon size={19} /></IconBox>
+          <div><h2 id={`materials-${id}`}>{title}</h2>{subtitle && <p className="muted">{subtitle}</p>}</div>
+          <Button variant={shared ? "outline" : "default"} size="sm"
+            onClick={() => { setUploadTo(id); setSaved(undefined); }}>
+            <Upload size={16} />{shared ? "Загрузить общий файл" : "Загрузить в группу"}
+          </Button>
+        </header>
+        {items.length ? <ul className="material-list">
+          {items.map(item => <li key={item.id}>
+            <IconBox><FileText size={19} /></IconBox>
+            <div className="material-summary">
+              <strong>{item.title}</strong>
+              <span className="muted">{[
+                item.filename, item.manifest.id, types[item.manifest.type ?? ""],
+                item.taught_on && formatDay(item.taught_on, { day: "numeric", month: "short", year: "numeric" }),
+                item.version > 1 && `Версия ${item.version}`,
+              ].filter(Boolean).join(" · ")}</span>
+              {!!item.manifest.topic_tags?.length && <div className="material-tags">
+                {item.manifest.topic_tags.map(tag => <span key={tag}>{tag}</span>)}
+              </div>}
+              <span className="material-processing" data-status={item.index_status}>
+                {item.index_status === "indexed" || item.index_status === "searchable" ? <CheckCircle2 size={14} /> : <FileText size={14} />}
+                {processingStatus[item.index_status]}
+              </span>
+            </div>
+            <span className="material-format">{item.format.toUpperCase()}</span>
+            <div className="material-row-actions">
+              {item.manifest.type === "calendar_plan" && item.format === "xlsx" && <Button variant="outline" size="sm"
+                disabled={Boolean(exporting)} onClick={() => void download(item, true)}>
+                {exporting?.id === item.id && exporting.calendar ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать .ics
+              </Button>}
+              <Button variant="outline" size="sm" disabled={Boolean(exporting)} onClick={() => void download(item)}>
+                {exporting?.id === item.id && !exporting.calendar ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать оригинал
+              </Button>
+            </div>
+          </li>)}
+        </ul> : <p className="materials-section-empty muted">{shared ? "Общих материалов пока нет." : "У этой группы пока нет материалов."}</p>}
+      </section>;
+    })}
+    {uploadTo && data && <MaterialForm scope={scope} shared={uploadTo === "shared"} limit={data.max_file_mb}
       defaults={data.materials.find(item => item.manifest.education_level)?.manifest}
-      close={() => setShowForm(false)} onUploaded={onUploaded} />}
-    {preview?.citation_id && <SourcePreview source={{ id: preview.id, citation_id: preview.citation_id, title: preview.title }}
-      onClose={() => setPreview(undefined)} />}
+      close={() => setUploadTo(undefined)} onUploaded={onUploaded} />}
   </>;
 }
 
-function MaterialForm({ scope, limit, defaults, close, onUploaded }: {
+function MaterialForm({ scope, shared, limit, defaults, close, onUploaded }: {
   scope: Course;
+  shared: boolean;
   limit: number;
   defaults?: Material["manifest"];
   close: () => void;
@@ -195,7 +211,7 @@ function MaterialForm({ scope, limit, defaults, close, onUploaded }: {
     const text = (name: string) => String(form.get(name) ?? "").trim() || undefined;
     const number = (name: string) => text(name) ? Number(text(name)) : undefined;
     const metadata: MaterialMetadata = {
-      course_id: scope.course_id, group_id: scope.group_id, id: text("id") ?? id, title: title.trim(),
+      course_id: scope.course_id, group_id: scope.group_id, shared, id: text("id") ?? id, title: title.trim(),
       type: text("type") ?? "", education_level: text("education_level") as MaterialMetadata["education_level"],
       language: text("language") ?? "ru",
       topic_tags: [...new Set((text("topic_tags") ?? "").split(/[,\n]+/).map(tag => tag.trim()).filter(Boolean))],
@@ -218,9 +234,9 @@ function MaterialForm({ scope, limit, defaults, close, onUploaded }: {
     }
   }
 
-  return <Dialog title="Загрузить материал" onClose={() => { if (!pending) close(); }}>
+  return <Dialog title={shared ? "Загрузить общий материал" : "Загрузить материал для группы"} onClose={() => { if (!pending) close(); }}>
     <form className="material-form" onSubmit={submit}>
-      <p className="muted">{scope.course} · {scope.study_group}</p>
+      <p className="muted">{scope.course} · {shared ? "Все группы" : scope.study_group}</p>
       <fieldset disabled={pending}>
         <label className="material-file">Файл<input type="file" accept={fileTypes} required onChange={event => {
           const next = event.target.files?.[0];

@@ -2,44 +2,17 @@ import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
-from pathlib import Path
 from zipfile import BadZipFile
 
 from app.rag.ingestion.native import xlsx_blocks
 from app.rag.ingestion.structure import clean_text
 
 from ..clock import YAKUTSK
-from ..db.database import NotFound, require_scope
-from .materials import InvalidMaterial
+from .materials import InvalidMaterial, material_file
 from .schedule import list_lessons
 
 TIME = r"\d{1,2}:\d{2}(?::\d{2})?"
 PLAN_SLOT = re.compile(rf"({TIME})(?:\s*[-–—]\s*({TIME}))?")
-
-
-def plan_source(db, teacher_id, scope, document_id):
-    with db.connect() as conn:
-        require_scope(conn, teacher_id, scope)
-        if db.dsn:
-            row = conn.execute(
-                """SELECT f.storage_path FROM current_document_versions v
-                   JOIN documents d ON d.id = v.document_id JOIN files f ON f.id = v.file_id
-                   WHERE d.id = %s AND d.course_id = %s AND (d.group_id IS NULL OR d.group_id = %s)
-                     AND d.archived_at IS NULL AND f.format = '.xlsx'
-                     AND v.structured->'manifest'->>'type' = 'calendar_plan'""",
-                (document_id, scope.course_id, scope.group_id),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                """SELECT f.storage_path FROM material_uploads m
-                   JOIN documents d ON d.id = m.document_id JOIN files f ON f.id = m.file_id
-                   WHERE d.id = ? AND d.course_id = ? AND d.group_id = ?
-                     AND f.format = '.xlsx' AND json_extract(m.manifest, '$.type') = 'calendar_plan'""",
-                (document_id, scope.course_id, scope.group_id),
-            ).fetchone()
-    if not row or not (path := Path(row["storage_path"])).is_file():
-        raise NotFound("Календарно-тематический план не найден")
-    return path
 
 
 def normalize(value):
@@ -96,7 +69,7 @@ def utc_stamp(value):
 
 
 def export_plan(db, teacher_id, scope, document_id) -> bytes:
-    path = plan_source(db, teacher_id, scope, document_id)
+    path, _ = material_file(db, teacher_id, scope, document_id, calendar=True)
     try:
         events = [block.locations[0] for block in xlsx_blocks(path, calendar=True)
                   if block.kind == "calendar_event" and "lesson_day" in block.locations[0]]

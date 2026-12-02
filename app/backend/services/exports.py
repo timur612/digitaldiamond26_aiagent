@@ -1,5 +1,4 @@
 import hashlib
-import io
 import json
 import logging
 import os
@@ -15,6 +14,7 @@ from psycopg.types.json import Jsonb
 from app import DATA_DIR
 
 from .approvals import get_preview, owned_approval
+from .presentations.renderer import pptx_bytes
 from ..db.connection import PostgresConnection
 from ..db.database import Conflict, Database, NotFound
 
@@ -86,39 +86,6 @@ def claim_job(db: Database):
         return dict(job, attempts=attempts)
 
 
-def pptx_bytes(preview: dict) -> bytes:
-    from pptx import Presentation
-    from pptx.dml.color import RGBColor
-    from pptx.enum.text import MSO_AUTO_SIZE
-    from pptx.util import Inches, Pt
-
-    deck = Presentation()
-    deck.slide_width, deck.slide_height = Inches(13.333), Inches(7.5)
-    slides = list(preview["slides"])
-    if sources := preview.get("sources"):
-        slides.append({"title": "Источники", "body": "\n\n".join(
-            f"{source['title']} · {source['citation_id']}" for source in sources
-        )})
-    for item in slides:
-        slide = deck.slides.add_slide(deck.slide_layouts[6])
-        for field, top, height, size, color in (
-            ("title", 0.55, 1.15, 31, "173153"), ("body", 1.82, 5.05, 20, "263547"),
-        ):
-            shape = slide.shapes.add_textbox(Inches(0.82), Inches(top), Inches(11.7), Inches(height))
-            frame = shape.text_frame
-            frame.word_wrap = True
-            frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-            frame.text = item[field]
-            for paragraph in frame.paragraphs:
-                paragraph.font.name = "Arial"
-                paragraph.font.size = Pt(size)
-                paragraph.font.bold = field == "title"
-                paragraph.font.color.rgb = RGBColor.from_string(color)
-    output = io.BytesIO()
-    deck.save(output)
-    return output.getvalue()
-
-
 def store_file(content: bytes):
     digest = hashlib.sha256(content).hexdigest()
     root = storage_dir()
@@ -164,7 +131,9 @@ def run_export_worker(db: Database, stop: Event):
                 continue
             payload = json.loads(job["payload"]) if isinstance(job["payload"], str) else job["payload"]
             try:
-                preview = get_preview(db, payload["teacher_id"], payload["approval_id"])["preview"]
+                preview = get_preview(
+                    db, payload["teacher_id"], payload["approval_id"], include_slide_plan=True,
+                )["preview"]
                 finish_export(db, job, payload["approval_id"], pptx_bytes(preview))
             except Exception:
                 LOG.exception("PPTX export failed for job %s", job["id"])

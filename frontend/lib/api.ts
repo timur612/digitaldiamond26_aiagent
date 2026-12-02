@@ -54,6 +54,7 @@ export interface RetrievalPayload {
 }
 
 export interface MaterialMetadata extends Scope {
+  shared?: boolean;
   id: string;
   title: string;
   type: string;
@@ -76,6 +77,7 @@ export interface MaterialMetadata extends Scope {
 
 export interface Material {
   id: string;
+  group_id: string | null;
   citation_id: string | null;
   title: string;
   filename: string | null;
@@ -83,7 +85,7 @@ export interface Material {
   version: number;
   taught_on: string | null;
   index_status: "indexed" | "pending" | "searchable" | "no_text";
-  manifest: Partial<Omit<MaterialMetadata, "group_id">> & { path?: string; group?: string };
+  manifest: Partial<Omit<MaterialMetadata, "group_id" | "shared">> & { path?: string; group?: string | null };
 }
 
 export type LessonFields = Pick<Lesson, "day" | "start_time" | "end_time" | "title" | "kind" | "room">;
@@ -165,6 +167,12 @@ function scopeQuery(scope: Scope) {
   return new URLSearchParams({ course_id: scope.course_id, group_id: scope.group_id });
 }
 
+async function materialDownload(scope: Scope, id: string, action: "calendar" | "download") {
+  const response = await fetch(`${API}/materials/${encodeURIComponent(id)}/${action}?${scopeQuery(scope)}`, { cache: "no-store" });
+  if (!response.ok) throw await responseError(response);
+  return response.blob();
+}
+
 export const api = {
   me: (signal?: AbortSignal) => request<Teacher>("/me", undefined, signal),
   login: (username: string, password: string) => request("/auth/login", { username, password }),
@@ -188,11 +196,8 @@ export const api = {
     body.set("metadata", JSON.stringify(metadata));
     return request<Material>("/materials", body);
   },
-  calendarPlan: async (scope: Scope, id: string) => {
-    const response = await fetch(`${API}/materials/${encodeURIComponent(id)}/calendar?${scopeQuery(scope)}`, { cache: "no-store" });
-    if (!response.ok) throw await responseError(response);
-    return response.blob();
-  },
+  calendarPlan: (scope: Scope, id: string) => materialDownload(scope, id, "calendar"),
+  materialFile: (scope: Scope, id: string) => materialDownload(scope, id, "download"),
   run: (payload: AgentRequest, signal: AbortSignal, onTool: (tool: ToolCall) => void) =>
     request<AgentPayload>("/agent", payload, signal, onTool),
   conversation: (approvalId: string | undefined, signal: AbortSignal) =>
@@ -206,6 +211,8 @@ export const api = {
   lessonDrafts: (id: string, signal?: AbortSignal) => request<{ drafts: Approval[] }>(`/lessons/${encodeURIComponent(id)}/drafts`, undefined, signal),
   lessonReviews: (id: string, signal?: AbortSignal) => request<{ assignments: LessonAssignment[]; reviews: Approval[] }>(`/lessons/${encodeURIComponent(id)}/reviews`, undefined, signal),
   attachDraft: (lessonId: string, id: string) => request<Approval>(`/lessons/${encodeURIComponent(lessonId)}/drafts/${id}`, {}),
+  removeLessonMaterial: (lessonId: string, id: string) =>
+    request<void>(`/lessons/${encodeURIComponent(lessonId)}/drafts/${id}`, undefined, undefined, undefined, "DELETE"),
   generateDraft: (payload: Extract<AgentRequest, { action: "draft" }>, signal?: AbortSignal) =>
     request<Approval>("/agent", payload, signal),
   reviewWork: (payload: Extract<AgentRequest, { action: "review" }>, signal?: AbortSignal) =>

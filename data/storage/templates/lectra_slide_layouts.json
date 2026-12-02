@@ -1,0 +1,853 @@
+{
+  "version": "1.0",
+  "canvas_inches": [
+    13.333333,
+    7.5
+  ],
+  "style": {
+    "font": "Aptos",
+    "code_font": "Consolas",
+    "background": "#F8FAFC",
+    "text": "#14263B",
+    "accent": "#007F78",
+    "secondary": "#365DC5",
+    "muted": "#536579",
+    "dark": "#102334",
+    "title_pt": [
+      30,
+      36
+    ],
+    "body_pt": [
+      16,
+      24
+    ]
+  },
+  "notes": "Reference deck, not native PowerPoint master layouts. Each layout describes a semantic renderer; named_shapes are selected anchors, not a complete replacement API. Render all arrays dynamically. Values are examples, not required content.",
+  "layouts": [
+    {
+      "layout_id": "cover",
+      "reference_slide": 1,
+      "purpose": "Титул лекции: тема, дисциплина и обещание результата.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "subtitle",
+          "type": "string",
+          "max_chars": 110
+        },
+        {
+          "name": "course",
+          "type": "string",
+          "max_chars": 65
+        },
+        {
+          "name": "session",
+          "type": "string",
+          "max_chars": 55
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.96,
+          "y_in": 1.68,
+          "w_in": 8.7,
+          "h_in": 2.2
+        },
+        {
+          "name": "slot.subtitle",
+          "x_in": 0.98,
+          "y_in": 4.35,
+          "w_in": 7.9,
+          "h_in": 0.98
+        },
+        {
+          "name": "slot.course",
+          "x_in": 0.98,
+          "y_in": 6.05,
+          "w_in": 7.6,
+          "h_in": 0.38
+        }
+      ]
+    },
+    {
+      "layout_id": "objectives",
+      "reference_slide": 2,
+      "purpose": "Три измеримых учебных результата.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 65
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "max_items": 3,
+          "item_max_chars": 120
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "section",
+      "reference_slide": 3,
+      "purpose": "Разделитель между смысловыми частями.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 70
+        },
+        {
+          "name": "subtitle",
+          "type": "string",
+          "max_chars": 100
+        },
+        {
+          "name": "section_no",
+          "type": "string",
+          "max_chars": 8
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.section_no",
+          "x_in": 0.72,
+          "y_in": 0.68,
+          "w_in": 11.0,
+          "h_in": 0.4
+        },
+        {
+          "name": "slot.title",
+          "x_in": 0.72,
+          "y_in": 1.76,
+          "w_in": 9.4,
+          "h_in": 1.8
+        },
+        {
+          "name": "slot.subtitle",
+          "x_in": 0.76,
+          "y_in": 4.24,
+          "w_in": 8.1,
+          "h_in": 1.12
+        }
+      ]
+    },
+    {
+      "layout_id": "concept",
+      "reference_slide": 4,
+      "purpose": "Определение + визуальный пример; изображение можно добавить позднее.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "definition",
+          "type": "string",
+          "max_chars": 220
+        },
+        {
+          "name": "example",
+          "type": "object"
+        },
+        {
+          "name": "image_placeholder",
+          "type": "string",
+          "max_chars": 65
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.definition",
+          "x_in": 0.92,
+          "y_in": 2.82,
+          "w_in": 5.5,
+          "h_in": 1.22
+        },
+        {
+          "name": "slot.image_placeholder",
+          "x_in": 7.0,
+          "y_in": 2.02,
+          "w_in": 5.68,
+          "h_in": 3.85
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "comparison",
+      "reference_slide": 5,
+      "purpose": "Сравнение двух альтернатив по одинаковым признакам.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "max_items": 2,
+          "item_max_chars": 170
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "process",
+      "reference_slide": 6,
+      "purpose": "Горизонтальная схема процесса; до четырёх шагов.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "max_items": 4,
+          "item_max_chars": 95
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "hierarchy",
+      "reference_slide": 7,
+      "purpose": "Двухуровневая классификация с ветвлением.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "root",
+          "type": "string",
+          "max_chars": 45
+        },
+        {
+          "name": "branches",
+          "type": "array",
+          "max_items": 2
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "table",
+      "reference_slide": 8,
+      "purpose": "Нативная PowerPoint-таблица; до пяти строк и четырёх столбцов.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "max_items": 4
+        },
+        {
+          "name": "rows",
+          "type": "array",
+          "max_items": 5
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.table",
+          "x_in": 0.65,
+          "y_in": 2.03,
+          "w_in": 12.03,
+          "h_in": 3.65
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "bar_chart",
+      "reference_slide": 9,
+      "purpose": "Нативная столбчатая диаграмма с числовым рядом и выводом.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "chart",
+          "type": "object",
+          "max_categories": 5,
+          "max_series": 2
+        },
+        {
+          "name": "insight",
+          "type": "string",
+          "max_chars": 150
+        },
+        {
+          "name": "data_note",
+          "type": "string",
+          "max_chars": 120
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.subtitle",
+          "x_in": 0.68,
+          "y_in": 1.66,
+          "w_in": 11.9,
+          "h_in": 0.55
+        },
+        {
+          "name": "slot.chart",
+          "x_in": 0.65,
+          "y_in": 2.28,
+          "w_in": 7.9,
+          "h_in": 3.94
+        },
+        {
+          "name": "slot.insight",
+          "x_in": 9.1,
+          "y_in": 4.5,
+          "w_in": 3.32,
+          "h_in": 1.29
+        },
+        {
+          "name": "slot.data_note",
+          "x_in": 0.68,
+          "y_in": 6.49,
+          "w_in": 11.8,
+          "h_in": 0.28
+        }
+      ]
+    },
+    {
+      "layout_id": "line_chart",
+      "reference_slide": 10,
+      "purpose": "Нативный линейный график для динамики; значения должны быть проверяемыми.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "chart",
+          "type": "object",
+          "max_categories": 8,
+          "max_series": 3
+        },
+        {
+          "name": "insight",
+          "type": "string",
+          "max_chars": 120
+        },
+        {
+          "name": "data_note",
+          "type": "string",
+          "max_chars": 120
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.subtitle",
+          "x_in": 0.68,
+          "y_in": 1.66,
+          "w_in": 11.9,
+          "h_in": 0.55
+        },
+        {
+          "name": "slot.chart",
+          "x_in": 0.65,
+          "y_in": 2.18,
+          "w_in": 8.13,
+          "h_in": 4.09
+        },
+        {
+          "name": "slot.insight",
+          "x_in": 9.27,
+          "y_in": 3.46,
+          "w_in": 3.17,
+          "h_in": 1.85
+        },
+        {
+          "name": "slot.data_note",
+          "x_in": 0.68,
+          "y_in": 6.48,
+          "w_in": 11.8,
+          "h_in": 0.28
+        }
+      ]
+    },
+    {
+      "layout_id": "formula",
+      "reference_slide": 11,
+      "purpose": "Формула отдельным текстовым элементом + расшифровка переменных.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "formula",
+          "type": "string",
+          "max_chars": 90
+        },
+        {
+          "name": "variables",
+          "type": "array",
+          "max_items": 3
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "max_chars": 130
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.formula",
+          "x_in": 0.85,
+          "y_in": 2.34,
+          "w_in": 11.63,
+          "h_in": 0.8
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "worked_example",
+      "reference_slide": 12,
+      "purpose": "Редактируемая схема состояния до и после операции.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "input",
+          "type": "array",
+          "max_items": 6
+        },
+        {
+          "name": "output",
+          "type": "array",
+          "max_items": 6
+        },
+        {
+          "name": "explanation",
+          "type": "string",
+          "max_chars": 170
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.explanation",
+          "x_in": 8.96,
+          "y_in": 3.03,
+          "w_in": 3.46,
+          "h_in": 1.93
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "code",
+      "reference_slide": 13,
+      "purpose": "Короткий фрагмент кода или псевдокода и объяснение.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "max_lines": 9,
+          "max_chars": 360
+        },
+        {
+          "name": "explanation",
+          "type": "string",
+          "max_chars": 190
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.code",
+          "x_in": 0.95,
+          "y_in": 2.88,
+          "w_in": 6.62,
+          "h_in": 2.66
+        },
+        {
+          "name": "slot.explanation",
+          "x_in": 8.37,
+          "y_in": 3.0,
+          "w_in": 4.06,
+          "h_in": 2.46
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "practice",
+      "reference_slide": 14,
+      "purpose": "Учебный кейс с входными данными, шагами и результатом.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "scenario",
+          "type": "string",
+          "max_chars": 180
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "max_items": 3,
+          "item_max_chars": 100
+        },
+        {
+          "name": "deliverable",
+          "type": "string",
+          "max_chars": 120
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.scenario",
+          "x_in": 0.9,
+          "y_in": 2.9,
+          "w_in": 3.8,
+          "h_in": 2.6
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "rubric",
+      "reference_slide": 15,
+      "purpose": "Рубрика с явным весом и наблюдаемыми признаками.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "criteria",
+          "type": "array",
+          "max_items": 4
+        },
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "takeaway",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "summary",
+      "reference_slide": 16,
+      "purpose": "Финальное резюме с короткими тезисами.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "max_items": 3,
+          "item_max_chars": 120
+        },
+        {
+          "name": "next_step",
+          "type": "string",
+          "max_chars": 110
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    },
+    {
+      "layout_id": "sources",
+      "reference_slide": 17,
+      "purpose": "Список проверенных источников; номера страниц/слайдов обязательны при наличии.",
+      "slots": [
+        {
+          "name": "title",
+          "type": "string",
+          "max_chars": 75
+        },
+        {
+          "name": "sources",
+          "type": "array",
+          "max_items": 4,
+          "item_max_chars": 160
+        }
+      ],
+      "named_shapes": [
+        {
+          "name": "slot.title",
+          "x_in": 0.65,
+          "y_in": 0.84,
+          "w_in": 12.0,
+          "h_in": 0.95
+        },
+        {
+          "name": "slot.takeaway",
+          "x_in": 0.86,
+          "y_in": 6.31,
+          "w_in": 11.62,
+          "h_in": 0.35
+        }
+      ]
+    }
+  ]
+}

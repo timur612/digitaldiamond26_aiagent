@@ -32,6 +32,7 @@ export interface Source {
   title: string;
   kind: "lecture" | "assignment";
   body: string;
+  fragment?: string | null;
   document_version?: number | null;
   relative_path?: string | null;
   pages?: number[];

@@ -4,7 +4,7 @@ import sqlite3
 from pydantic import TypeAdapter, ValidationError
 
 from ..db import repositories as postgres
-from ..db.database import Conflict, Database, NotFound, require_scope
+from ..db.database import SQLITE_ACTIVE_DOCUMENT, Conflict, Database, NotFound, require_scope
 from ..schemas import Review, Rubric, Scope
 from .schedule import require_lesson_scope
 
@@ -21,12 +21,12 @@ def lesson_assignments(db: Database, teacher_id: int, lesson_id: str, scope: Sco
         require_lesson_scope(connection, lesson_id, scope)
         due = "a.due_at" if db.dsn else "d.due_at"
         assignments = "JOIN assignments a ON a.id = d.id" if db.dsn else ""
-        active = "AND d.archived_at IS NULL" if db.dsn else ""
+        active = "d.archived_at IS NULL" if db.dsn else SQLITE_ACTIVE_DOCUMENT
         rows = connection.execute(
             f"""SELECT d.id, d.title, {due} AS due_at, link.lesson_id
                 FROM documents d {assignments} {ASSIGNMENT_LESSON_JOIN}
                 WHERE d.kind = 'assignment' AND d.course_id = :course_id AND d.group_id = :group_id
-                  {active} AND (link.lesson_id IS NULL OR link.lesson_id = :lesson_id)
+                  AND {active} AND (link.lesson_id IS NULL OR link.lesson_id = :lesson_id)
                 ORDER BY link.lesson_id IS NULL, d.title, d.id""",
             {"course_id": scope.course_id, "group_id": scope.group_id, "lesson_id": lesson_id},
         ).fetchall()
@@ -58,8 +58,9 @@ def review_assignment(db: Database, teacher_id: int, request: Review):
             rubric_version, rubric = postgres.assignment_rubric(connection, request.assignment_id) if assignment else (None, None)
         else:
             assignment = connection.execute(
-                """SELECT title, body, rubric FROM documents
-                   WHERE id = ? AND course_id = ? AND group_id = ? AND kind = 'assignment'""",
+                f"""SELECT title, body, rubric FROM documents d
+                    WHERE id = ? AND course_id = ? AND group_id = ? AND kind = 'assignment'
+                      AND {SQLITE_ACTIVE_DOCUMENT}""",
                 params,
             ).fetchone()
     if assignment is None:

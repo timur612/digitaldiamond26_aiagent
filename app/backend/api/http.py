@@ -30,7 +30,7 @@ from ..schemas import (
 from ..services import approvals, exports
 from ..services.calendar_export import export_plan
 from ..services.conversations import conversation_turn, create_conversation
-from ..services.materials import InvalidMaterial, MaterialInput, list_materials, upload_material
+from ..services.materials import InvalidMaterial, MaterialInput, list_materials, material_file, upload_material
 from ..services.retrieval import source_by_id
 from ..services.reviews import lesson_assignments
 from ..services.schedule import add_lesson, cancel_lesson, edit_lesson, get_lesson, list_lessons
@@ -124,6 +124,11 @@ def register_routes(
     @app.get("/materials")
     def materials(scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
         return list_materials(db, teacher["id"], scope)
+
+    @app.get("/materials/{document_id}/download")
+    def download_material(document_id: PathID, scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
+        path, filename = material_file(db, teacher["id"], scope, document_id)
+        return FileResponse(path, filename=filename, headers={"Cache-Control": "no-store"})
 
     @app.get("/materials/{document_id}/calendar")
     def calendar_plan(document_id: PathID, scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
@@ -232,6 +237,10 @@ def register_routes(
     def attach_draft(lesson_id: PathID, approval_id: UUID, teacher: dict = Depends(current_teacher)):
         return approvals.attach_draft(db, teacher["id"], approval_id.hex, lesson_id)
 
+    @app.delete("/lessons/{lesson_id}/drafts/{approval_id}", status_code=204)
+    def remove_lesson_material(lesson_id: PathID, approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        approvals.remove_lesson_material(db, teacher["id"], approval_id.hex, lesson_id)
+
     @app.get("/lessons/{lesson_id}/reviews")
     def lesson_reviews(lesson_id: PathID, teacher: dict = Depends(current_teacher)):
         lesson = get_lesson(db, teacher["id"], lesson_id)
@@ -241,7 +250,7 @@ def register_routes(
 
     @app.patch("/approvals/{approval_id}")
     def revise_preview(approval_id: UUID, changes: PreviewRevision, teacher: dict = Depends(current_teacher)):
-        current = approvals.get_preview(db, teacher["id"], approval_id.hex)
+        current = approvals.get_preview(db, teacher["id"], approval_id.hex, include_slide_plan=bool(changes.instructions))
         approvals.require_editable(current)
         edits = changes.model_dump(mode="json", exclude_unset=True, exclude={"instructions"})
         if changes.instructions:

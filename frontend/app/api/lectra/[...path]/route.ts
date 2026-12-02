@@ -5,10 +5,10 @@ const demo = () => process.env.LECTRA_DEMO_MODE !== "false";
 const uuid = "(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})";
 const id = "[a-z0-9_-]{1,100}";
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(?:me|materials(?:/${id}/calendar)?|sources/${id}|courses/${id}/lessons|lessons/${id}/(?:drafts|reviews)|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
+  GET: new RegExp(`^(?:me|materials(?:/${id}/(?:calendar|download))?|sources/${id}|courses/${id}/lessons|lessons/${id}/(?:drafts|reviews)|drafts(?:/${uuid}/versions)?|approvals/${uuid}(?:/export(?:/download)?)?)$`, "i"),
   POST: new RegExp(`^(?:auth/(?:login|logout|demo)|agent|materials|conversations(?:/${uuid}/turns)?|lessons(?:/${id}/drafts/${uuid})?|approvals/${uuid}/(?:confirm|cancel|export))$`, "i"),
   PATCH: new RegExp(`^(?:approvals/${uuid}|lessons/${id})$`, "i"),
-  DELETE: new RegExp(`^lessons/${id}$`, "i"),
+  DELETE: new RegExp(`^lessons/${id}(?:/drafts/${uuid})?$`, "i"),
 };
 
 type Context = { params: Promise<{ path: string[] }> };

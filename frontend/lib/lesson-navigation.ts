@@ -17,8 +17,8 @@ export function draftTab(kind?: DraftKind | "review"): LessonTab {
   return kind === "assignment" || kind === "presentation" || kind === "review" ? kind : "plan";
 }
 
-export function lessonUrl(lesson: Pick<Lesson, "id" | "course_id">, tab: LessonTab = "plan", draft?: string) {
-  const query = new URLSearchParams({ course: lesson.course_id, lesson: lesson.id, tab });
+export function lessonUrl(lesson: Pick<Lesson, "id" | "course_id" | "group_id">, tab: LessonTab = "plan", draft?: string) {
+  const query = new URLSearchParams({ course: lesson.course_id, group: lesson.group_id, lesson: lesson.id, tab });
   if (draft) query.set("draft", draft);
   return `/courses?${query}`;
 }

@@ -10,6 +10,7 @@ from ..db.connection import PostgresConnection
 from ..db.database import Conflict, Database, NotFound, require_scope
 from .lesson_content import draft_markdown
 from ..schemas import Scope
+from .presentations.plan import SLIDE_PLAN_KEY
 from .publications import publish
 from .reviews import save_review
 from .schedule import require_lesson_scope
@@ -17,14 +18,17 @@ from .schedule import require_lesson_scope
 PREVIEW_SECONDS = 24 * 60 * 60
 
 
-def _view(row, lesson_id: str | None = None):
+def _view(row, lesson_id: str | None = None, *, include_slide_plan: bool = False):
     status = row["status"]
     if status == "pending" and row["expires_at"] <= time.time():
         status = "expired"
     payload = row["payload"]
     preview = json.loads(payload) if isinstance(payload, str) else {
-        key: value for key, value in payload.items() if not key.startswith("_")
+        key: value for key, value in payload.items()
+        if not key.startswith("_") or (include_slide_plan and key == SLIDE_PLAN_KEY)
     }
+    if not include_slide_plan:
+        preview.pop(SLIDE_PLAN_KEY, None)
     if row["action"] == "draft":
         preview.setdefault("draft_id", row["id"])
         preview.setdefault("draft_version", 1)
@@ -43,8 +47,8 @@ def _view(row, lesson_id: str | None = None):
     return result
 
 
-def _view_with_lesson(connection, row):
-    result = _view(row)
+def _view_with_lesson(connection, row, *, include_slide_plan: bool = False):
+    result = _view(row, include_slide_plan=include_slide_plan)
     if result["action"] == "draft":
         link = connection.execute("SELECT lesson_id FROM draft_lessons WHERE draft_id = ?",
                                   (result["preview"]["draft_id"],)).fetchone()
@@ -53,10 +57,11 @@ def _view_with_lesson(connection, row):
     return result
 
 
-def owned_approval(connection, teacher_id: int, approval_id: str, *, write: bool = False):
+def owned_approval(connection, teacher_id: int, approval_id: str, *, write: bool = False, include_removed: bool = False):
     lock = " FOR UPDATE" if write and isinstance(connection, PostgresConnection) else ""
+    visible = "" if include_removed else " AND payload ->> '_removed' IS NULL"
     row = connection.execute(
-        "SELECT * FROM approvals WHERE id = ? AND teacher_id = ?" + lock, (approval_id, teacher_id)
+        "SELECT * FROM approvals WHERE id = ? AND teacher_id = ?" + visible + lock, (approval_id, teacher_id)
     ).fetchone()
     if row is None:
         raise NotFound("Предпросмотр не найден")
@@ -109,10 +114,10 @@ def create_preview(
         return _view(row, lesson_id)
 
 
-def get_preview(db: Database, teacher_id: int, approval_id: str):
+def get_preview(db: Database, teacher_id: int, approval_id: str, *, include_slide_plan: bool = False):
     with db.connect() as connection:
         row, _ = owned_approval(connection, teacher_id, approval_id)
-        return _view_with_lesson(connection, row)
+        return _view_with_lesson(connection, row, include_slide_plan=include_slide_plan)
 
 
 def list_drafts(
@@ -130,6 +135,7 @@ def list_drafts(
                           CAST(coalesce(a.payload ->> 'draft_version', '1') AS integer) AS version
                    FROM approvals a JOIN teaching_access t USING (teacher_id, course_id, group_id)
                    WHERE a.teacher_id = :teacher_id AND a.action = 'draft'
+                     AND a.payload ->> '_removed' IS NULL
                      AND (:course_id IS NULL OR a.course_id = :course_id AND a.group_id = :group_id)
                ), latest AS (
                    SELECT versions.*, max(version) OVER (PARTITION BY root_id) AS last_version FROM versions
@@ -162,6 +168,46 @@ def attach_draft(db: Database, teacher_id: int, approval_id: str, lesson_id: str
         return {**result, "lesson_id": lesson_id}
 
 
+def remove_lesson_material(db: Database, teacher_id: int, approval_id: str, lesson_id: str):
+    with db.connect(write=True) as connection:
+        row, scope = owned_approval(connection, teacher_id, approval_id, write=True, include_removed=True)
+        if row["action"] != "draft":
+            raise NotFound("Материал пары не найден")
+        require_lesson_scope(connection, lesson_id, scope)
+        result = _view_with_lesson(connection, row)
+        if result.get("lesson_id") != lesson_id:
+            raise NotFound("Материал пары не найден")
+
+        params = (teacher_id, result["preview"]["draft_id"])
+        versions = """SELECT a.id FROM approvals a WHERE a.teacher_id = ? AND a.action = 'draft'
+                      AND coalesce(a.payload ->> 'draft_id', a.id) = ?"""
+        latest = connection.execute(
+            versions + " ORDER BY CAST(coalesce(a.payload ->> 'draft_version', '1') AS integer) DESC LIMIT 1",
+            params,
+        ).fetchone()
+        if latest["id"] != approval_id:
+            raise Conflict("У материала появилась другая версия. Обновите список.")
+
+        if db.dsn:
+            connection.execute(
+                f"""UPDATE documents SET archived_at = now()
+                    WHERE archived_at IS NULL AND id IN (
+                        SELECT v.document_id FROM publications p JOIN document_versions v ON v.id = p.document_version_id
+                        WHERE p.approval_id IN ({versions})
+                    )""",
+                params,
+            )
+        marker = """jsonb_set(payload::jsonb, '{_removed}', 'true'::jsonb)::json""" if db.dsn else (
+            """json_set(payload, '$._removed', json('true'))"""
+        )
+        connection.execute(
+            f"""UPDATE approvals SET payload = {marker},
+                    status = CASE WHEN status = 'pending' THEN 'cancelled' ELSE status END
+                WHERE id IN ({versions}) AND payload ->> '_removed' IS NULL""",
+            params,
+        )
+
+
 def list_lesson_reviews(db: Database, teacher_id: int, lesson_id: str, scope: Scope):
     with db.connect() as connection:
         require_scope(connection, teacher_id, scope)
@@ -182,7 +228,7 @@ def require_editable(result: dict):
 def revise(db: Database, teacher_id: int, approval_id: str, *, edits: dict):
     with db.connect(write=True) as connection:
         row, scope = owned_approval(connection, teacher_id, approval_id, write=True)
-        current = _view(row)
+        current = _view(row, include_slide_plan=True)
         require_editable(current)
         payload = current["preview"]
         kind = payload["kind"]

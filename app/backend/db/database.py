@@ -8,6 +8,10 @@ import psycopg
 from ..schemas import Scope
 from .connection import PostgresConnection, connect, database_url, initialize
 
+SQLITE_ACTIVE_DOCUMENT = """NOT EXISTS (
+    SELECT 1 FROM approvals a WHERE a.id = d.id AND a.payload ->> '_removed' IS NOT NULL
+)"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS teachers (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL

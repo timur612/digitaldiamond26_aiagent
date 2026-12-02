@@ -22,7 +22,7 @@ from app.rag.ingestion.pipeline import (
 )
 from app.rag.ingestion.structure import Block, chunk_groups
 
-from ..db.database import Database, require_scope
+from ..db.database import Database, Forbidden, NotFound, require_scope
 from ..schemas import Identifier, Scope, Title
 from .material_index import index_material
 from .retrieval import set_rag_reader
@@ -33,6 +33,7 @@ MANIFEST_TEXT = Annotated[str, StringConstraints(strip_whitespace=True, min_leng
 
 
 class MaterialInput(Scope):
+    shared: bool = False
     id: Identifier
     title: Title
     type: Identifier
@@ -69,23 +70,33 @@ class InvalidMaterial(ValueError):
     pass
 
 
-PG_MATERIALS = """
-    SELECT d.id, d.title, v.version, coalesce(v.structured->'manifest', '{}'::jsonb) AS manifest,
+PG_FILES = """
+    FROM current_document_versions v JOIN documents d ON d.id = v.document_id
+    JOIN files f ON f.id = v.file_id
+"""
+PG_FILE_SCOPE = "d.course_id = %s AND (d.group_id IS NULL OR d.group_id = %s) AND d.archived_at IS NULL"
+SQLITE_FILES = """
+    FROM material_uploads m JOIN documents d ON d.id = m.document_id JOIN files f ON f.id = m.file_id
+"""
+SQLITE_SHARED = "json_type(m.manifest, '$.group') = 'null'"
+SQLITE_FILE_SCOPE = f"d.course_id = ? AND (d.group_id = ? OR {SQLITE_SHARED})"
+
+PG_MATERIALS = f"""
+    SELECT d.id, d.title, d.group_id, v.version, coalesce(v.structured->'manifest', '{{}}'::jsonb) AS manifest,
            coalesce(v.structured->'manifest'->>'path', d.relative_path) AS filename,
            ltrim(f.format, '.') AS format, d.taught_on,
            (SELECT 'chunk-' || id FROM chunks WHERE document_version_id = v.id ORDER BY ordinal LIMIT 1) AS citation_id,
            v.created_at, j.indexed_at, j.version_id AS index_job
-    FROM current_document_versions v JOIN documents d ON d.id = v.document_id
-    JOIN files f ON f.id = v.file_id
+    {PG_FILES}
     LEFT JOIN material_vector_jobs j ON j.version_id = v.id
-    WHERE d.course_id = %s AND (d.group_id IS NULL OR d.group_id = %s) AND d.archived_at IS NULL
+    WHERE {PG_FILE_SCOPE}
 """
-SQLITE_MATERIALS = """
+SQLITE_MATERIALS = f"""
     SELECT d.id, CASE WHEN length(trim(d.body)) > 0 THEN d.id END AS citation_id,
-           d.title, m.version, m.manifest, ltrim(f.format, '.') AS format,
+           d.title, CASE WHEN {SQLITE_SHARED} THEN NULL ELSE d.group_id END AS group_id,
+           m.version, m.manifest, ltrim(f.format, '.') AS format,
            json_extract(m.manifest, '$.path') AS filename, json_extract(m.manifest, '$.taught_on') AS taught_on
-    FROM material_uploads m JOIN documents d ON d.id = m.document_id JOIN files f ON f.id = m.file_id
-    WHERE d.course_id = ? AND d.group_id = ?
+    {SQLITE_FILES} WHERE {SQLITE_FILE_SCOPE}
 """
 
 
@@ -113,6 +124,45 @@ def list_materials(db: Database, teacher_id: int, scope: Scope):
     return {"materials": [material_record(row) for row in rows], "max_file_mb": max_file_mb()}
 
 
+def material_file(db: Database, teacher_id: int, scope: Scope, document_id: str, *, calendar: bool = False):
+    with db.connect() as connection:
+        require_scope(connection, teacher_id, scope)
+        if db.dsn:
+            sql = f"""SELECT f.storage_path, f.format, v.structured->'manifest'->>'type' AS type,
+                             coalesce(v.structured->'manifest'->>'path', d.relative_path) AS filename
+                      {PG_FILES} WHERE {PG_FILE_SCOPE} AND d.id = %s"""
+        else:
+            sql = f"""SELECT f.storage_path, f.format, m.manifest ->> 'type' AS type,
+                             m.manifest ->> 'path' AS filename
+                      {SQLITE_FILES} WHERE {SQLITE_FILE_SCOPE} AND d.id = ?"""
+        row = connection.execute(sql, (scope.course_id, scope.group_id, document_id)).fetchone()
+    if row and (not calendar or row["format"] == ".xlsx" and row["type"] == "calendar_plan"):
+        path = Path(row["storage_path"])
+        if path.is_file():
+            return path, Path((row["filename"] or path.name).replace("\\", "/")).name or path.name
+    raise NotFound("Календарно-тематический план не найден" if calendar else "Оригинал файла недоступен")
+
+
+def require_upload_scope(connection, db: Database, teacher_id: int, scope: Scope, *, shared: bool, lock: bool = False):
+    require_scope(connection, teacher_id, scope, lock=lock)
+    if not shared:
+        return
+    groups = "SELECT course_id, group_id FROM course_offerings" if db.dsn else """
+        SELECT course_id, group_id FROM teaching_access
+        UNION SELECT course_id, group_id FROM lessons
+        UNION SELECT course_id, group_id FROM documents
+    """
+    rows = connection.execute(
+        f"SELECT group_id FROM ({groups}) AS groups WHERE course_id = ? ORDER BY group_id", (scope.course_id,),
+    ).fetchall()
+    try:
+        for row in rows:
+            if row["group_id"] != scope.group_id:
+                require_scope(connection, teacher_id, Scope(course_id=scope.course_id, group_id=row["group_id"]), lock=lock)
+    except Forbidden as exc:
+        raise Forbidden("Для загрузки общего материала нужен доступ ко всем группам дисциплины") from exc
+
+
 def calendar_date(connection, scope, data):
     numbers = {kind: str(number) for kind, number in (("Лекция", data.lecture), ("Семинар", data.seminar)) if number}
     if data.taught_on or not numbers:
@@ -124,7 +174,7 @@ def calendar_date(connection, scope, data):
            CROSS JOIN LATERAL jsonb_array_elements(c.provenance->'blocks') AS loc
            WHERE d.course_id = %s AND (d.group_id IS NULL OR d.group_id = %s) AND d.archived_at IS NULL
              AND v.structured->'manifest'->>'type' = 'calendar_plan' AND loc->>'lesson_day' IS NOT NULL""",
-        (scope.course_id, scope.group_id),
+        (scope.course_id, None if data.shared else scope.group_id),
     ).fetchall()
     dates = {kind: {row["day"] for row in rows if row["kind"] == kind and row["number"] == number}
              for kind, number in numbers.items()}
@@ -159,7 +209,7 @@ def store_mock(connection, scope, key, digest, archive, size, metadata, body):
 def upload_material(db: Database, teacher_id: int, data: MaterialInput, filename: str, file: BinaryIO):
     scope = Scope(course_id=data.course_id, group_id=data.group_id)
     with db.connect() as connection:
-        require_scope(connection, teacher_id, scope)
+        require_upload_scope(connection, db, teacher_id, scope, shared=data.shared)
     name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
     suffix = Path(name).suffix.lower()
     if suffix not in EXTENSIONS:
@@ -184,13 +234,14 @@ def upload_material(db: Database, teacher_id: int, data: MaterialInput, filename
             parsed = body, structured, fragments
         store = Path(os.getenv("LECTRA_MATERIAL_PATH", DATA_DIR / "storage" / "originals")).resolve()
         digest, archive, signature = snapshot(path, store)
-        key = hashlib.sha256(f"{scope.course_id}\0{scope.group_id}\0{data.id}".encode()).hexdigest()
+        group = None if data.shared else scope.group_id
+        key = hashlib.sha256(f"{scope.course_id}\0{group or ''}\0{data.id}".encode()).hexdigest()
         relative = f"uploads/{key}"
         with db.connect(write=True) as connection:
-            require_scope(connection, teacher_id, scope, lock=True)
+            require_upload_scope(connection, db, teacher_id, scope, shared=data.shared, lock=True)
             course = connection.execute("SELECT name FROM courses WHERE id = ?", (scope.course_id,)).fetchone()
-            metadata = data.model_dump(mode="json", exclude_none=True, exclude={"group_id"})
-            metadata.update(schema_version="1.0", group=scope.group_id, course_title=course["name"],
+            metadata = data.model_dump(mode="json", exclude_none=True, exclude={"group_id", "shared"})
+            metadata.update(schema_version="1.0", group=group, course_title=course["name"],
                             format=suffix[1:], path=name, classification_source="human",
                             source_family_id=data.source_family_id or data.derived_from or data.id)
             if not db.dsn:

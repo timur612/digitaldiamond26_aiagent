@@ -18,7 +18,7 @@ from app.rag.indexing.vector_index import enabled as hybrid_enabled
 from .dialogue import deadline_from, scope_matches, scope_of
 from .draft import revise_content
 from .gateway import ModelOutputError, message_text
-from .intent import choose_action, load_examples, route_turn, workflow_for
+from .intent import ROUTE_ACTIONS, query_text, route_turn, routing_model, workflow_for
 from .prompts import conversation_prompt
 from .query_planner import needs_cutoff
 from .state import ConversationState, TurnContext
@@ -32,6 +32,15 @@ MAX_HISTORY_TURNS = 2
 MAX_PARALLEL_CALLS = 5
 MAX_REPAIRS = 1
 CITATION = re.compile(r"\[\[source:([^\]\r\n]*)\]\]")
+ROUTING_RESPONSES = {
+    "direct_response": {"action": "chat", "answer": (
+        "Я помогаю с расписанием, материалами курсов, подготовкой занятий и проверкой работ."
+    )},
+    "clarify": {"action": "clarify", "question": "Что нужно сделать и для какого предмета или группы?"},
+    "off_topic": {"action": "clarify", "answer": "Я отвечаю на вопросы, связанные с работой преподавателя."},
+    "unsafe": {"action": "clarify", "answer": "Я не могу выполнить этот запрос."},
+    None: {"action": "clarify", "answer": "Не удалось определить тип запроса. Попробуйте ещё раз."},
+}
 
 
 def draft_plan(text, draft, clock):
@@ -138,69 +147,80 @@ def context_for(context, pair):
             "group": pair["study_group"]}
 
 
-def create_conversation_graph(db, model, tools, checkpointer):
+def create_conversation_graph(db, model, tools, checkpointer, *, router=routing_model):
     conversation_tools = create_conversation_tools(db, model)
     registry = ToolRegistry(conversation_tools)
 
-    def resolve_context(state: ConversationState, runtime: Runtime[TurnContext]):
+    def route_intent(state: ConversationState, runtime: Runtime[TurnContext]):
         ctx = runtime.context
         text = ctx.turn.text
+        query = query_text(text)
         if ctx.turn.intent_only:
-            action = choose_action(model(), text, load_examples()) or "clarify"
-            return {"plan": {"action": action, "intent": action}}
+            intent = route_turn(router, query)
+            action = ROUTE_ACTIONS.get(intent, "clarify")
+            return {"route": "direct_response" if intent in ROUTING_RESPONSES else intent,
+                    "plan": {"action": action, "intent": action}}
 
         pairs = teaching_pairs(db, ctx.teacher_id, include_other_pairs=True)
         allowed = [pair for pair in pairs if pair["allowed"]]
-        current_route = route_turn(text)
-        matched = scope_matches(text, pairs) if current_route != "direct_response" or ctx.turn.request else []
+        scopes = [scope_of(pair) for pair in allowed]
+        same_access = scopes == state.get("accessible_scopes")
+        history = completed_history(state.get("messages", [])) if same_access else []
+        previous = message_text_or_empty(turn_messages(history)[0]) if history else ""
+        active_draft_id = state.get("active_draft_id", ctx.initial_draft_id)
+        inherited = state.get("pending_request") or state.get("last_retrieval")
+        route = route_turn(
+            router, query, courses=list(dict.fromkeys(pair["course"] for pair in allowed)),
+            previous_query=query_text(previous) or None,
+            previous_action=inherited["action"] if inherited else None,
+            active_draft=bool(active_draft_id),
+        )
+        if route in ROUTING_RESPONSES:
+            return {"route": "direct_response", "plan": ROUTING_RESPONSES[route]}
+
+        matched = scope_matches(text.partition("\n\nФайл «")[0], pairs)
         if matched and not any(pair["allowed"] for pair in matched):
             raise Forbidden("Нет доступа к этой паре предмета и группы")
 
-        active_draft_id = state.get("active_draft_id", ctx.initial_draft_id)
-        if active_draft_id and (current_route in {"draft_management", "publication"} or re.search(
-            r"(?:откуда|измени|перенеси|назначь|поставь|укажи|установи).*?(?:срок|дедлайн)|"
-            r"^(?:короче|(?:срок|дедлайн)\s+\d)\b", text.casefold(),
-        )):
-            draft = approvals.get_preview(db, ctx.teacher_id, active_draft_id)
-            same_scope = not matched or draft["scope"] in [scope_of(pair) for pair in matched]
-            plan = draft_plan(text, draft, ctx.clock) if same_scope else None
+        if active_draft_id and route in {"draft_management", "publication"}:
+            try:
+                draft = approvals.get_preview(db, ctx.teacher_id, active_draft_id)
+            except NotFound:
+                draft = None
+            same_scope = draft and (not matched or draft["scope"] in [scope_of(pair) for pair in matched])
+            plan = draft_plan(query, draft, ctx.clock) if same_scope else None
             if plan:
                 return {
+                    "route": route,
                     "active_draft_id": active_draft_id, "pending_request": None, "last_retrieval": None,
                     "plan": {**plan, "action": "draft", "used_context": True},
                 }
 
-        inherited = state.get("pending_request") or state.get("last_retrieval")
-        matched_reply = scope_matches(text, pairs, short_reply=True)
-        if inherited and matched_reply:
+        action = ROUTE_ACTIONS.get(route)
+        matched_reply = scope_matches(query, pairs, short_reply=True)
+        if inherited and matched_reply and inherited["action"] == action:
             if inherited.get("lesson_id") and any(scope_of(pair) != state.get("active_scope") for pair in matched_reply):
                 inherited = {**inherited, "lesson_id": None}
-            return scoped_plan(
+            resolved = scoped_plan(
                 {"action": inherited["action"], "used_context": True,
                         "note": "Использован запрос из предыдущей реплики."},
                 inherited, matched_reply, allowed,
             )
+            return {"route": route, **resolved}
 
         hint = ctx.turn.request
-        if hint:
-            action = choose_action(model(), text, load_examples()) or "clarify"
-            recognizable_search = action == "clarify" and re.search(r"что сдавать|в каком формате", text.casefold())
-            if hint.action == action or (hint.action == "retrieval" and recognizable_search):
-                request = hint.model_dump(mode="json")
-                if hint.action == "retrieval" and not hint.instructions:
-                    request["instructions"] = text
-                return {"plan": {"action": hint.action, "intent": action, "request": request}}
+        if hint and hint.action == action:
+            request = hint.model_dump(mode="json")
+            if hint.action == "retrieval" and not hint.instructions:
+                request["instructions"] = text
+            return {"route": route, "plan": {"action": hint.action, "intent": action, "request": request}}
 
-        scopes = [scope_of(pair) for pair in allowed]
-        same_access = scopes == state.get("accessible_scopes")
-        history = completed_history(state.get("messages", [])) if same_access else []
         instructions = text
         if history and matched_reply and message_text_or_empty(history[-1]).endswith("?"):
             if not any(pair["allowed"] for pair in matched_reply):
                 raise Forbidden("Нет доступа к этой паре предмета и группы")
             matched = matched_reply
-            previous = turn_messages(history)[0].content
-            instructions = f"{previous}\n\nУточнение преподавателя: {text}"
+            instructions = f"{query_text(previous)}\n\nУточнение преподавателя: {text}"
         context = state.get("last_study_context", {}) if same_access else {}
         remembered = context.get("scope", state.get("active_scope"))
         selected = matched[0] if len(matched) == 1 else next(
@@ -209,24 +229,12 @@ def create_conversation_graph(db, model, tools, checkpointer):
         context = context_for(context, selected) if selected else {}
         used_context = bool(history and (matched_reply or (context and not matched)))
         return {
-            "plan": {}, "allowed_pairs": allowed, "study_context": context, "accessible_scopes": scopes,
+            "route": route, "plan": {}, "allowed_pairs": allowed, "study_context": context, "accessible_scopes": scopes,
             "mentioned_scopes": [scope_of(pair) for pair in matched if pair["allowed"]],
             "used_context": used_context, "draft_instructions": instructions, "tool_rounds": 0,
             "repair_attempts": 0, "validation_error": None, "failed_response": False,
             "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history, HumanMessage(content=text)],
         }
-
-    def route_intent(state: ConversationState, runtime: Runtime[TurnContext]):
-        plan = state["plan"]
-        route = route_turn(runtime.context.turn.text if plan else state["draft_instructions"])
-        action = plan.get("action")
-        if action == "draft" and plan.get("used_context") and route != "publication":
-            route = "draft_management"
-        elif action == "draft" and route not in {"presentation", "publication", "draft_management"}:
-            route = "lesson_preparation"
-        elif action in {"schedule", "retrieval", "review"}:
-            route = {"schedule": "schedule", "retrieval": "information", "review": "submission_review"}[action]
-        return {"route": route}
 
     def execute_turn(state: ConversationState, runtime: Runtime[TurnContext]):
         plan = state["plan"]
@@ -236,7 +244,11 @@ def create_conversation_graph(db, model, tools, checkpointer):
         if revision := plan.get("revision"):
             approvals.require_editable(result)
             instructions = revision.get("instructions")
-            edits = revise_content(result["preview"], instructions, model) if instructions else {}
+            edits = {}
+            if instructions:
+                current = approvals.get_preview(db, teacher_id, result["approval_id"], include_slide_plan=True)
+                approvals.require_editable(current)
+                edits = revise_content(current["preview"], instructions, model)
             if "due_at" in revision:
                 edits["due_at"] = revision["due_at"]
             result = approvals.revise(db, teacher_id, result["approval_id"], edits=edits)
@@ -267,17 +279,13 @@ def create_conversation_graph(db, model, tools, checkpointer):
     def call_model(state: ConversationState, runtime: Runtime[TurnContext], config: RunnableConfig):
         route = state["route"]
         tools_for_turn = available_tools(state)
-        context = {} if route == "direct_response" else state["study_context"]
-        prompt = conversation_prompt(runtime.context.clock, context, route)
+        prompt = conversation_prompt(runtime.context.clock, state["study_context"], route)
         if state["tool_rounds"] >= MAX_TOOL_ROUNDS:
             prompt += "\nОтветь по имеющимся результатам. Новые вызовы инструментов недоступны."
         if error := state.get("validation_error"):
             prompt += f"\nИсправь предыдущий ответ. {error}"
         history = state["messages"]
-        if route == "direct_response":
-            latest = turn_messages(history)
-            history = [*completed_history(history[:-len(latest)], without_tools=True), *latest]
-        elif route not in {"information", "lesson_preparation", "presentation"}:
+        if route not in {"information", "lesson_preparation", "presentation"}:
             history = turn_messages(history)
         elif db.dsn and hybrid_enabled() and needs_cutoff(state["draft_instructions"]):
             latest = turn_messages(history)
@@ -356,12 +364,24 @@ def create_conversation_graph(db, model, tools, checkpointer):
                     context["topic"] = query
         return {"study_context": context, "tool_rounds": state["tool_rounds"] + 1}
 
+    def after_tools(state: ConversationState):
+        if state["route"] in {"lesson_preparation", "presentation"}:
+            for message in reversed(state["messages"]):
+                if not isinstance(message, ToolMessage):
+                    break
+                if message.name in {"save_draft", "prepare_draft"}:
+                    output = tool_data(message)
+                    if output.get("status") == "ok" and output.get("request"):
+                        return "finalize"
+        return workflow_entry(state)
+
     def finalize(state: ConversationState, runtime: Runtime[TurnContext]):
         messages = turn_messages(state["messages"])
         outputs = [tool_data(message) for message in messages if isinstance(message, ToolMessage)]
         successful = [output for output in outputs if output.get("status") == "ok"]
         response = {"action": "clarify"}
-        answer = message_text_or_empty(messages[-1])
+        latest = messages[-1]
+        answer = message_text_or_empty(latest) if isinstance(latest, AIMessage) else ""
         context = state["study_context"]
         update = {"pending_request": None, "last_retrieval": None, "active_scope": context.get("scope"),
                   "last_study_context": context}
@@ -429,13 +449,13 @@ def create_conversation_graph(db, model, tools, checkpointer):
                 response["answer"] = missing
             elif answer:
                 response["answer"] = answer
-                if state["route"] == "direct_response" and not state["failed_response"]:
-                    response["action"] = "chat"
             elif "result" not in response:
                 response["question"] = "Уточните, что нужно сделать и для какого предмета или группы?"
         display_text = response.get("question") or response.get("answer")
         if display_text:
-            update["messages"] = [messages[-1].model_copy(update={"content": display_text})]
+            message = (latest.model_copy(update={"content": display_text}) if isinstance(latest, AIMessage)
+                       else AIMessage(content=display_text))
+            update["messages"] = [message]
         return {**update, "response": response}
 
     def workflow_entry(state: ConversationState):
@@ -443,14 +463,13 @@ def create_conversation_graph(db, model, tools, checkpointer):
             return "information_workflow"
         if state["route"] in {"lesson_preparation", "presentation"}:
             return "preparation_workflow"
-        return "direct_response"
+        return "text_workflow"
 
     def respond(state: ConversationState):
         response = ConversationResponse.model_validate({**state["response"], "workflow": workflow_for(state["route"])})
         return {"response": response.model_dump(mode="json", exclude_unset=True)}
 
     graph = StateGraph(ConversationState, context_schema=TurnContext)
-    graph.add_node("resolve_context", resolve_context)
     graph.add_node("route_intent", route_intent)
     graph.add_node("execute_turn", execute_turn)
     graph.add_node("validate_model", validate_model)
@@ -460,19 +479,18 @@ def create_conversation_graph(db, model, tools, checkpointer):
     graph.add_node("update_context", update_context)
     graph.add_node("finalize", finalize)
     graph.add_node("respond", respond)
-    workflow_nodes = ["information_workflow", "preparation_workflow", "direct_response"]
+    workflow_nodes = ["information_workflow", "preparation_workflow", "text_workflow"]
     for node in workflow_nodes:
         graph.add_node(node, call_model)
         graph.add_edge(node, "validate_model")
-    graph.add_edge(START, "resolve_context")
-    graph.add_edge("resolve_context", "route_intent")
+    graph.add_edge(START, "route_intent")
     graph.add_conditional_edges(
         "route_intent", lambda state: "execute_turn" if state["plan"] else workflow_entry(state),
         ["execute_turn", *workflow_nodes],
     )
     graph.add_conditional_edges("validate_model", after_validation, ["tools", "repair", "fallback", "finalize"])
     graph.add_edge("tools", "update_context")
-    graph.add_conditional_edges("update_context", workflow_entry, workflow_nodes)
+    graph.add_conditional_edges("update_context", after_tools, [*workflow_nodes, "finalize"])
     graph.add_conditional_edges("repair", workflow_entry, workflow_nodes)
     graph.add_edge("fallback", "finalize")
     graph.add_edge("execute_turn", "respond")

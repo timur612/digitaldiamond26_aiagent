@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { BookOpen, CalendarDays, CalendarRange, Clock3, ClipboardCheck, FilePenLine, Presentation, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CourseTag, EmptyState, ErrorState, IconBox, LessonMeta, Skeleton } from "./shared";
@@ -27,6 +28,22 @@ interface Props {
 }
 
 export function Overview({ today, lessons, loading, error, retry, launch }: Props) {
+  const [calendarDay, setCalendarDay] = useState<string>();
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function updateDay() {
+      clearTimeout(timer);
+      const now = new Date();
+      setCalendarDay(new Intl.DateTimeFormat("sv-SE").format(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(updateDay, midnight.getTime() - now.getTime());
+    }
+    updateDay();
+    window.addEventListener("focus", updateDay);
+    return () => { clearTimeout(timer); window.removeEventListener("focus", updateDay); };
+  }, []);
+
   const current = lessons.filter(lesson => lesson.day === today);
   const upcoming = lessons.filter(lesson => lesson.day > today);
   const total = current.reduce((sum, lesson) => sum + lessonDuration(lesson), 0);
@@ -40,8 +57,7 @@ export function Overview({ today, lessons, loading, error, retry, launch }: Prop
   return <div className="page-content overview">
     <section className="welcome">
       <div className="welcome-main">
-        <h1>Рабочий день</h1>
-        <div className="welcome-date"><CalendarDays size={16} />{formatLongDay(today)}</div>
+        {calendarDay && <h1><time dateTime={calendarDay} aria-label={formatLongDay(calendarDay)}>{formatDay(calendarDay, { day: "numeric" })}</time></h1>}
       </div>
       <Button asChild className="welcome-button"><Link href="/assistant"><Sparkles size={17} /> Открыть ассистента</Link></Button>
     </section>

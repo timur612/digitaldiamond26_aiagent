@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, ChevronDown, Circle, CircleAlert, Download, ExternalLink, FileText, LoaderCircle, Workflow } from "lucide-react";
+import type { Nodes, Parents, Root } from "mdast";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -8,14 +9,53 @@ import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import { api, errorText } from "@/lib/api";
 import { toArtifact } from "@/lib/assistant";
+import { chunkReference, citationLabel } from "@/lib/citations";
 import { TIME_ZONE } from "@/lib/dates";
 import type { AgentResponse, Artifact, Source, SourceLink, ToolCall } from "@/lib/types";
 import { citationId } from "@/lib/utils";
 import { Dialog, ErrorState, IconBox, LessonSummary } from "./shared";
 
-export function Markdown({ children }: { children: string }) {
-  return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-    a: props => <a {...props} target="_blank" rel="noreferrer" />,
+function remarkDraftCitations() {
+  function visit(parent: Parents) {
+    const children: Nodes[] = parent.children;
+    for (let index = 0; index < children.length; index++) {
+      const current = children[index];
+      if (current.type !== "text" && (current.type !== "inlineCode" || current.value.match(chunkReference)?.[0] !== current.value)) {
+        if ("children" in current && current.type !== "link" && current.type !== "linkReference") visit(current);
+        continue;
+      }
+      const pieces: Nodes[] = [];
+      let end = 0;
+      for (const match of current.value.matchAll(chunkReference)) {
+        if (match.index > end) pieces.push({ type: "text", value: current.value.slice(end, match.index) });
+        pieces.push({
+          type: "link", url: `#${match[1]}`, data: { hProperties: { dataCitation: match[1] } },
+          children: [{ type: "text", value: "Источник" }],
+        });
+        end = match.index + match[0].length;
+      }
+      if (!pieces.length) continue;
+      if (end < current.value.length) pieces.push({ type: "text", value: current.value.slice(end) });
+      children.splice(index, 1, ...pieces);
+      index += pieces.length - 1;
+    }
+  }
+  return (tree: Root) => visit(tree);
+}
+
+export function Markdown({ children, citations }: {
+  children: string;
+  citations?: { sources: ReadonlyMap<string, SourceLink>; onOpen: (source: SourceLink) => void };
+}) {
+  return <div className="markdown"><ReactMarkdown remarkPlugins={citations ? [remarkGfm, remarkDraftCitations] : [remarkGfm]} components={{
+    a: ({ node, ...props }) => {
+      const id = node?.properties.dataCitation;
+      if (citations && typeof id === "string") {
+        const source = citations.sources.get(id) ?? { id, title: "Источник" };
+        return <button className="inline-citation" type="button" onClick={() => citations.onOpen(source)}>[{citationLabel(source)}]</button>;
+      }
+      return <a {...props} target="_blank" rel="noreferrer" />;
+    },
     img: ({ alt }) => <span>{alt}</span>,
     table: props => <div className="markdown-table"><table {...props} /></div>,
   }}>{children}</ReactMarkdown></div>;
@@ -64,7 +104,7 @@ export function SourceLinks({ sources, onOpen }: { sources: SourceLink[]; onOpen
   })}</div>;
 }
 
-export function SourcePreview({ source, onClose }: { source: SourceLink; onClose: () => void }) {
+export function SourcePreview({ source, onClose, highlight = false }: { source: SourceLink; onClose: () => void; highlight?: boolean }) {
   const id = citationId(source);
   const [result, setResult] = useState<{ fragment: Source } | { error: string }>();
   useEffect(() => {
@@ -77,7 +117,7 @@ export function SourcePreview({ source, onClose }: { source: SourceLink; onClose
   }, [id]);
 
   const fragment = result && "fragment" in result ? result.fragment : undefined;
-  return <Dialog title={fragment?.title ?? source.title} onClose={onClose}><div className="source-body">
+  return <Dialog title={fragment?.title ?? source.title} onClose={onClose} side={highlight}><div className="source-body">
     {!result && <p className="muted" role="status">Загружаем источник…</p>}
     {result && "error" in result && <ErrorState message={result.error} />}
     {fragment && <>
@@ -89,7 +129,9 @@ export function SourcePreview({ source, onClose }: { source: SourceLink; onClose
       {fragment.relative_path && <p className="muted">{fragment.relative_path}</p>}
       {Boolean(fragment.headings?.length) && <p className="muted">{fragment.headings?.join(" / ")}</p>}
       {fragment.due_at && <p>Срок сдачи — {formatDeadline(fragment.due_at)}</p>}
-      <Markdown>{fragment.body}</Markdown>
+      {highlight ? <section className="source-excerpt" aria-label="Цитируемый фрагмент">
+        <Markdown>{fragment.fragment ?? fragment.body}</Markdown>
+      </section> : <Markdown>{fragment.body}</Markdown>}
     </>}
   </div></Dialog>;
 }
