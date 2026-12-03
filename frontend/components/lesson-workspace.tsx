@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Download, FilePenLine, LoaderCircle, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { ArrowDown, ArrowUp, Download, Eye, FilePenLine, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api, ApiError, errorText, type Approval, type DraftEdits, type ExportStatus } from "@/lib/api";
+import { initialProgress, updateProgress, type AgentProgress } from "@/lib/assistant";
 import { draftCitationIds, editCitationText, restoreCitationText } from "@/lib/citations";
 import { TIME_ZONE } from "@/lib/dates";
 import type { DraftKind, Lesson, LessonStage, Slide, SourceLink, Teacher } from "@/lib/types";
 import { citationId, cn, scopeOf } from "@/lib/utils";
-import { Markdown, SourceLinks, SourcePreview } from "./agent-results";
+import { AgentProgressView, DownloadDocx, Markdown, PresentationPreview, SourceLinks, SourcePreview } from "./agent-results";
 import { Dialog, ErrorState, Select, Skeleton } from "./shared";
 
 const kinds: Record<DraftKind, string> = {
@@ -32,6 +33,7 @@ export function LessonWorkspace({ teacher, lesson, kind, requested, open }: {
   const [revision, refresh] = useState(0);
   const [instructions, setInstructions] = useState("");
   const [pending, setPending] = useState(false);
+  const [progress, setProgress] = useState<AgentProgress | null>(null);
   const [operationError, setOperationError] = useState("");
   const [removeTarget, setRemoveTarget] = useState<Approval>();
   const [removeError, setRemoveError] = useState("");
@@ -85,6 +87,7 @@ export function LessonWorkspace({ teacher, lesson, kind, requested, open }: {
     const controller = new AbortController();
     request.current = controller;
     setPending(true);
+    setProgress(initialProgress);
     setOperationError("");
     try {
       const prompt = kind === "lecture" ? "Подготовь план занятия" : kind === "assignment" ? "Подготовь задание" : "Подготовь презентацию";
@@ -92,12 +95,17 @@ export function LessonWorkspace({ teacher, lesson, kind, requested, open }: {
         action: "draft", kind, scope: scopeOf(lesson), lesson_id: lesson.id,
         title: `${kinds[kind]} · ${lesson.title}`.slice(0, 200),
         instructions: [`${prompt} по теме «${lesson.title}».`, instructions.trim()].filter(Boolean).join("\n\n"),
-      }, controller.signal);
+      }, controller.signal, event => {
+        if (!controller.signal.aborted) setProgress(current => current && updateProgress(current, event));
+      });
       if (!controller.signal.aborted) { setInstructions(""); changed(draft); }
     } catch (error) {
       if (!controller.signal.aborted) setOperationError(errorText(error));
     } finally {
-      if (!controller.signal.aborted) setPending(false);
+      if (!controller.signal.aborted) {
+        setPending(false);
+        setProgress(null);
+      }
     }
   }
 
@@ -159,13 +167,17 @@ export function LessonWorkspace({ teacher, lesson, kind, requested, open }: {
           {unlinked.map(item => <button className="draft-list-item" type="button" key={item.approval_id} onClick={() => open(item.approval_id)}>{item.preview.title}</button>)}
         </details>}
       </aside>
-      {current?.error && <ErrorState message={current.error} retry={() => refresh(value => value + 1)} />}
-      {id && !current && <Skeleton className="page-skeleton" />}
-      {selectedDraft && (selectedDraft.lesson_id ? <DraftEditor key={`${selectedDraft.approval_id}/${selectedDraft.status}`} draft={selectedDraft}
-        versions={current?.versions ?? []} teacher={teacher} open={open} onChange={changed} />
-        : <article className="draft-editor lesson-link-prompt"><h2>{selectedDraft.preview.title}</h2><Markdown>{selectedDraft.preview.body ?? ""}</Markdown>
-          <Button disabled={pending} onClick={() => attach(selectedDraft)}>Привязать к этой паре</Button>
-        </article>)}
+      {progress && <article className="draft-editor"><AgentProgressView progress={progress} label="Готовим черновик…" /></article>}
+      <div className="draft-pane" hidden={progress !== null}>
+        {current?.error && <ErrorState message={current.error} retry={() => refresh(value => value + 1)} />}
+        {id && !current && <Skeleton className="page-skeleton" />}
+        {selectedDraft && (selectedDraft.lesson_id ? <DraftEditor key={`${selectedDraft.approval_id}/${selectedDraft.status}`} draft={selectedDraft}
+          versions={current?.versions ?? []} teacher={teacher} open={open} onChange={changed} />
+          : <article className="draft-editor lesson-link-prompt"><h2>{selectedDraft.preview.title}</h2><DraftPreview content={selectedDraft.preview} />
+            <div className="draft-actions"><Button disabled={pending} onClick={() => attach(selectedDraft)}>Привязать к этой паре</Button>
+              <DownloadDocx id={selectedDraft.approval_id} /></div>
+          </article>)}
+      </div>
       {removeTarget && <Dialog title={removeTarget.status === "confirmed" ? "Удалить публикацию?" : "Удалить черновик?"}
         onClose={() => { if (!removing) setRemoveTarget(undefined); }}>
         <div className="delete-material-dialog">
@@ -209,6 +221,37 @@ function BlockEditor<T extends Slide>({ items, label, add, onChange }: {
   </section>;
 }
 
+function DraftPreview({ content, citations }: {
+  content: DraftEdits; citations?: ComponentProps<typeof Markdown>["citations"];
+}) {
+  const { lesson_plan: plan, slides, body, due_at, rubric, event_date } = content;
+  if (slides?.length) return <PresentationPreview slides={slides} />;
+  return <section className="document-preview" aria-label="Предпросмотр документа">
+    {plan ? <>
+      <header className="preview-heading"><h3>Учебные цели</h3><span>{plan.stages.reduce((total, stage) => total + stage.minutes, 0)} мин. всего</span></header>
+      <Markdown>{plan.goals}</Markdown>
+      <h3 className="preview-section-title">Этапы занятия</h3>
+      <ol className="plan-preview-stages">
+        {plan.stages.map((stage, index) => <li key={index}>
+          <span>{stage.minutes} мин.</span>
+          <div><h4>{stage.title}</h4><Markdown>{stage.body}</Markdown></div>
+        </li>)}
+      </ol>
+      {plan.homework && <><h3 className="preview-section-title">Домашнее задание</h3><Markdown>{plan.homework}</Markdown></>}
+    </> : <>
+      {due_at && <p className="preview-date">Срок сдачи по Якутску · {dueInput(due_at).replace("T", " ")}</p>}
+      {event_date && <p className="preview-date">Дата события · {event_date}</p>}
+      <Markdown citations={citations}>{body ?? ""}</Markdown>
+    </>}
+    {rubric && Object.keys(rubric).length > 0 && <>
+      <h3 className="preview-section-title">Критерии оценивания</h3>
+      <dl className="preview-rubric">{Object.entries(rubric).map(([name, points]) => <div key={name}>
+        <dt>{name}</dt><dd>{points} б.</dd>
+      </div>)}</dl>
+    </>}
+  </section>;
+}
+
 export function DraftEditor({ draft, versions, teacher, open, onChange }: {
   draft: Approval; versions: Approval[]; teacher: Teacher; open: (id: string) => void; onChange: (result: Approval) => void;
 }) {
@@ -220,11 +263,11 @@ export function DraftEditor({ draft, versions, teacher, open, onChange }: {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [showPreview, setShowPreview] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [showPublish, setShowPublish] = useState(false);
   const [source, setSource] = useState<SourceLink | null>(null);
   const [resolvedSources, setResolvedSources] = useState<Record<string, SourceLink>>({});
   const [textEdit, setTextEdit] = useState<ReturnType<typeof editCitationText>>();
-  const textLabel = useId();
   const [exportStatus, setExportStatus] = useState<ExportStatus>("idle");
   const [exportCheck, setExportCheck] = useState(0);
   const editable = draft.status === "pending";
@@ -234,7 +277,6 @@ export function DraftEditor({ draft, versions, teacher, open, onChange }: {
   const body = edits.body ?? "";
   const assignment = kind === "assignment";
   const inlineIds = assignment ? draftCitationIds(body) : [];
-  const citationEditor = !plan && !slides && (inlineIds.length > 0 || textEdit !== undefined);
   const sourceMap = new Map((preview.sources ?? []).map(item => [citationId(item), item]));
   const missingSources = [...new Set([...inlineIds, ...(preview.evidence_chunk_ids ?? []).map(chunk => `chunk-${chunk}`)])]
     .filter(id => !sourceMap.has(id));
@@ -281,6 +323,11 @@ export function DraftEditor({ draft, versions, teacher, open, onChange }: {
   }, [exportCheck, id, preview.slides]);
 
   function update(changes: DraftEdits) { setEdits(values => ({ ...values, ...changes })); setDirty(true); setError(""); }
+
+  function edit() {
+    if (assignment) setTextEdit(editCitationText(body, sourceMap));
+    setEditing(true);
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -329,8 +376,17 @@ export function DraftEditor({ draft, versions, teacher, open, onChange }: {
         {versions.map(version => <option key={version.approval_id} value={version.approval_id}>Версия {version.preview.draft_version} · {statuses[version.status]}</option>)}
       </Select>
     </header>
+    {editable && <div className="draft-view-switch" role="group" aria-label="Режим просмотра черновика">
+      <Button size="sm" variant="ghost" aria-pressed={!editing} disabled={busy} onClick={() => setEditing(false)}><Eye size={16} />Предпросмотр</Button>
+      <Button size="sm" variant="ghost" aria-pressed={editing} disabled={busy} onClick={edit}><FilePenLine size={16} />Редактировать</Button>
+    </div>}
+    {!editing && <DraftPreview content={{
+      ...edits,
+      due_at: deadline ? `${deadline}:00+09:00` : null,
+      rubric: Object.fromEntries(rubric),
+    }} citations={citations} />}
     <form onSubmit={save}>
-      <div className="draft-fields">
+      {editing && <div className="draft-fields">
         <fieldset disabled={!editable || busy} className="draft-fields">
           <label>Название<input required maxLength={200} value={edits.title ?? ""} onChange={event => update({ title: event.target.value })} /></label>
           {plan && <><label>Учебные цели<textarea required rows={3} maxLength={2500} value={plan.goals} onChange={event => update({ lesson_plan: { ...plan, goals: event.target.value } })} /></label>
@@ -338,23 +394,14 @@ export function DraftEditor({ draft, versions, teacher, open, onChange }: {
             <BlockEditor<LessonStage> items={plan.stages} label="Этап" add={() => ({ title: "", body: "", minutes: 10 })} onChange={stages => update({ lesson_plan: { ...plan, stages } })} />
             <label>Домашнее задание<textarea rows={3} maxLength={2500} value={plan.homework ?? ""} onChange={event => update({ lesson_plan: { ...plan, homework: event.target.value || null } })} /></label></>}
           {slides && <BlockEditor items={slides} label="Слайд" add={() => ({ title: "", body: "" })} onChange={items => update({ slides: items })} />}
-          {!plan && !slides && !citationEditor &&
-            <label>Текст<textarea required rows={12} maxLength={16000} value={body} onChange={event => update({ body: event.target.value })} /></label>}
+          {!plan && !slides && <label>Текст Markdown<textarea required rows={12} maxLength={16000} value={textEdit?.text ?? body}
+            onChange={event => {
+              const text = event.target.value;
+              if (textEdit) setTextEdit({ ...textEdit, text });
+              update({ body: textEdit ? restoreCitationText(text, textEdit.references) : text });
+            }} /></label>}
           {kind === "announcement" && <label>Дата события<input type="date" value={edits.event_date ?? ""} onChange={event => update({ event_date: event.target.value })} /></label>}
         </fieldset>
-        {citationEditor && <section className="assignment-text">
-          <div className="assignment-text-header">
-            <h3 id={textLabel}>Текст</h3>
-            {editable && <Button variant="outline" size="sm" disabled={busy} onClick={() => setTextEdit(textEdit ? undefined : editCitationText(body, sourceMap))}>
-              {textEdit ? "Готово" : "Редактировать текст"}
-            </Button>}
-          </div>
-          {textEdit ? <textarea aria-labelledby={textLabel} required disabled={busy} rows={12} value={textEdit.text} onChange={event => {
-            const text = event.target.value;
-            setTextEdit({ ...textEdit, text });
-            update({ body: restoreCitationText(text, textEdit.references) });
-          }} /> : <div className="assignment-text-preview"><Markdown citations={citations}>{body}</Markdown></div>}
-        </section>}
         {assignment && <fieldset disabled={!editable || busy} className="draft-fields">
             <label>Срок сдачи по Якутску<input type="datetime-local" value={deadline} onChange={event => { setDeadline(event.target.value); setDirty(true); }} /></label>
             <h3>Критерии оценивания</h3>
@@ -365,26 +412,29 @@ export function DraftEditor({ draft, versions, teacher, open, onChange }: {
             </div>)}
             <Button type="button" variant="outline" size="sm" disabled={rubric.length >= 20} onClick={() => { setRubric(values => [...values, ["", 1]]); setDirty(true); }}><Plus size={16} />Добавить критерий</Button>
         </fieldset>}
-      </div>
+      </div>}
       {sources.length > 0 && <section className="draft-sources"><h3>Источники</h3><SourceLinks sources={sources} onOpen={setSource} /></section>}
-      {!showPreview && error && <ErrorState message={error} />}
+      {!showPublish && error && <ErrorState message={error} />}
       <footer className="draft-actions draft-footer">
-        {editable && <Button type="submit" disabled={!dirty || busy}>Сохранить версию</Button>}
-        <Button type="button" variant="outline" disabled={dirty || busy} onClick={() => setShowPreview(true)}>Предпросмотр</Button>
+        {editing && <Button type="submit" disabled={!dirty || busy}>Сохранить версию</Button>}
+        {!editing && editable && <Button disabled={dirty || busy || !draft.can_confirm} onClick={() => setShowPublish(true)}>Опубликовать</Button>}
+        <DownloadDocx id={id} disabled={dirty || busy} />
         {slides && (exportStatus === "succeeded" && !dirty ? <Button variant="outline" asChild><a href={api.exportUrl(id)}><Download size={16} />Скачать PPTX</a></Button>
           : <Button type="button" variant="outline" disabled={dirty || busy || exportStatus === "pending" || exportStatus === "running"} onClick={exportDeck}>
             {exportStatus === "pending" || exportStatus === "running" ? <><LoaderCircle size={16} className="spin" />Готовим PPTX…</> : exportStatus === "failed" ? "Повторить экспорт" : "Экспорт PPTX"}
           </Button>)}
       </footer>
+      {!editing && dirty && <p className="draft-preview-note">Сохраните изменения в редакторе для экспорта и публикации.</p>}
+      {!editing && editable && !dirty && !draft.can_confirm && <p className="draft-preview-note">Укажите срок сдачи перед публикацией.</p>}
     </form>
-    {showPreview && <Dialog title={preview.title ?? "Предпросмотр"} onClose={() => { if (!busy) { setShowPreview(false); setError(""); } }}>
-      <div className="source-body"><Markdown citations={citations}>{preview.body ?? ""}</Markdown>
-        {kind === "assignment" && preview.due_at && <p>Срок сдачи по Якутску · {dueInput(preview.due_at).replace("T", " ")}</p>}
-        {preview.rubric && <ul>{Object.entries(preview.rubric).map(([name, points]) => <li key={name}>{name} · {points} балл.</li>)}</ul>}
-        {kind === "announcement" && preview.event_date && <p>Дата события · {preview.event_date}</p>}
+    {showPublish && <Dialog title="Опубликовать материал?" onClose={() => { if (!busy) { setShowPublish(false); setError(""); } }}>
+      <div className="delete-material-dialog">
+        <p>«{preview.title}» будет опубликован для группы {scope?.study_group ?? draft.scope.group_id}.</p>
         {error && <ErrorState message={error} />}
-        {editable && !draft.can_confirm && <p className="muted">Укажите срок сдачи перед публикацией.</p>}
-        {editable && <div className="draft-actions"><Button disabled={busy || !draft.can_confirm} onClick={publish}>Подтвердить публикацию</Button></div>}
+        <div className="material-actions">
+          <Button variant="outline" disabled={busy} onClick={() => setShowPublish(false)}>Отмена</Button>
+          <Button disabled={busy || !draft.can_confirm} onClick={publish}>Подтвердить публикацию</Button>
+        </div>
       </div>
     </Dialog>}
     {source && <SourcePreview key={citationId(source)} source={source} highlight={assignment} onClose={() => setSource(null)} />}

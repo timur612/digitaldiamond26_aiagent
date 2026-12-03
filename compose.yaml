@@ -1,0 +1,122 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: lectaai
+      POSTGRES_USER: lectra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lectra-local}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lectra", "-d", "lectaai"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.1
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/6333
+          printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3
+          read -r protocol status reason <&3
+          test "$$status" = 200
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build: .
+    gpus: all
+    environment:
+      LECTRA_DATABASE_URL: "host=postgres user=lectra dbname=lectaai"
+      PGPASSWORD: ${POSTGRES_PASSWORD:-lectra-local}
+      LECTRA_QDRANT_URL: http://qdrant:6333
+      LECTRA_RAG_DEVICE: cuda
+      LECTRA_NOW: ${LECTRA_NOW-2026-11-30T08:00:00+09:00}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://contest.ctai.dev/v1}
+      API_KEY: ${API_KEY:-}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+    ports:
+      - "127.0.0.1:${LECTRA_API_PORT:-8000}:8000"
+    volumes:
+      - ./data/raw:/app/data/raw:ro
+      - originals:/app/data/storage/originals
+      - artifacts:/app/data/storage/artifacts
+      - huggingface_cache:/root/.cache/huggingface
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10m
+
+  frontend:
+    build: ./frontend
+    environment:
+      LECTRA_API_BASE_URL: http://api:8000
+      LECTRA_DEMO_MODE: "false"
+    ports:
+      - "127.0.0.1:${LECTRA_FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+
+  tempo:
+    image: grafana/tempo:2.10.10
+    command: ["-config.file=/etc/tempo.yml"]
+    volumes:
+      - ./observability/tempo.yml:/etc/tempo.yml:ro
+      - tempo_data:/var/tempo
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_VIEWERS_CAN_EDIT: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/lectra.json
+    ports:
+      - "127.0.0.1:${LECTRA_GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - tempo
+
+volumes:
+  postgres_data:
+  qdrant_data:
+  originals:
+  artifacts:
+  huggingface_cache:
+  prometheus_data:
+  tempo_data:
+  grafana_data:

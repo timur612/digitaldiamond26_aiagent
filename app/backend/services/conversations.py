@@ -20,6 +20,13 @@ def create_conversation(db: Database, teacher_id: int, approval_id: str | None):
     return thread_id
 
 
+def delete_conversation(db: Database, teacher_id: int, thread_id: str, delete_checkpoint):
+    with conversation_turn(db, teacher_id, thread_id):
+        delete_checkpoint(thread_id)
+        with db.connect(write=True) as connection:
+            connection.execute("DELETE FROM conversations WHERE id = ? AND teacher_id = ?", (thread_id, teacher_id))
+
+
 @contextmanager
 def conversation_turn(db: Database, teacher_id: int, thread_id: str):
     token = uuid4().hex

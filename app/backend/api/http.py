@@ -3,12 +3,18 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
+from zipfile import BadZipFile
 
+import pymupdf
+from docx.opc.exceptions import PackageNotFoundError as DocxPackageError
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langchain_core.runnables import RunnableConfig
+from lxml.etree import XMLSyntaxError
+from openpyxl.utils.exceptions import InvalidFileException
+from pptx.exc import PackageNotFoundError as PptxPackageError
 from psycopg import Error as PostgresError
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -19,6 +25,7 @@ from app.agent.draft import revise_content
 from app.agent.gateway import LLM, ModelError
 from app.agent.intent import choose_action, load_examples
 from app.agent.state import TurnContext
+from app.observability import observe_agent
 from app.rag.ingestion.pipeline import max_file_mb
 
 from .. import auth
@@ -27,13 +34,16 @@ from ..schemas import (
     AgentRequest, ConversationResponse, ConversationStart, ConversationTurn, CourseSource, IntentRequest, LessonFields,
     Login, NewLesson, PreviewRevision, Scope,
 )
-from ..services import approvals, exports
+from ..services import approvals, documents, exports
 from ..services.calendar_export import export_plan
-from ..services.conversations import conversation_turn, create_conversation
-from ..services.materials import InvalidMaterial, MaterialInput, list_materials, material_file, upload_material
+from ..services.conversations import conversation_turn, create_conversation, delete_conversation
+from ..services.materials import (
+    InvalidMaterial, MaterialInput, list_materials, material_file, original_material, remove_material, upload_material,
+)
 from ..services.retrieval import source_by_id
 from ..services.reviews import lesson_assignments
 from ..services.schedule import add_lesson, cancel_lesson, edit_lesson, get_lesson, list_lessons
+from .agent_stream import accepts_events, agent_stream
 
 bearer = HTTPBearer(auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -43,8 +53,21 @@ ERROR_STATUS = {Forbidden: 403, NotFound: 404, Conflict: 409, ModelError: 502,
                 **dict.fromkeys(DATABASE_ERRORS, 503)}
 
 
+def error_details(exc: Exception):
+    for kind, status in ERROR_STATUS.items():
+        if isinstance(exc, kind):
+            return status, "База данных недоступна" if kind in DATABASE_ERRORS else str(exc)
+    return None
+
+
 def unauthorized(message: str):
     return HTTPException(401, message, headers={"WWW-Authenticate": "Bearer"})
+
+
+def docx_response(data: bytes, title: str):
+    return Response(data, media_type=documents.DOCX_MEDIA_TYPE, headers={
+        "Content-Disposition": documents.filename_header(title), "Cache-Control": "no-store",
+    })
 
 
 async def material_form(request: Request, limit_mb: int):
@@ -79,9 +102,8 @@ def register_routes(
     current_time: Callable[[], datetime],
 ) -> None:
     async def application_error(_: Request, exc: Exception):
-        error_type = next(error for error in ERROR_STATUS if isinstance(exc, error))
-        detail = "База данных недоступна" if error_type in DATABASE_ERRORS else str(exc)
-        return JSONResponse({"detail": detail}, status_code=ERROR_STATUS[error_type])
+        status, detail = error_details(exc)
+        return JSONResponse({"detail": detail}, status_code=status)
 
     for error in ERROR_STATUS:
         app.add_exception_handler(error, application_error)
@@ -130,6 +152,22 @@ def register_routes(
         path, filename = material_file(db, teacher["id"], scope, document_id)
         return FileResponse(path, filename=filename, headers={"Cache-Control": "no-store"})
 
+    @app.get("/materials/{document_id}/docx")
+    def export_material_docx(document_id: PathID, scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
+        material = original_material(db, teacher["id"], scope, document_id, with_body=True)
+        if material is None:
+            raise NotFound("Оригинал файла недоступен")
+        try:
+            data, title = documents.material_docx(material["path"], material["filename"], material["body"])
+        except (BadZipFile, DocxPackageError, PptxPackageError, InvalidFileException, XMLSyntaxError,
+                pymupdf.FileDataError, OSError, ValueError) as exc:
+            raise HTTPException(422, "Не удалось преобразовать материал в DOCX.") from exc
+        return docx_response(data, title)
+
+    @app.delete("/materials/{document_id}", status_code=204)
+    def delete_material(document_id: PathID, scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
+        remove_material(db, teacher["id"], scope, document_id)
+
     @app.get("/materials/{document_id}/calendar")
     def calendar_plan(document_id: PathID, scope: Annotated[Scope, Depends()], teacher: dict = Depends(current_teacher)):
         try:
@@ -163,10 +201,14 @@ def register_routes(
             await form.close()
 
     @app.post("/agent")
-    def run_agent(body: AgentRequest, teacher: dict = Depends(current_teacher)):
-        config = agent_config() if agent_config else None
-        state = graph.invoke({"request": body, "teacher_id": teacher["id"]}, config=config)
-        return state["result"]
+    def run_agent(body: AgentRequest, request: Request, teacher: dict = Depends(current_teacher)):
+        def compute():
+            config = agent_config() if agent_config else None
+            with observe_agent(app.state.agent_tracer, body.action, config) as config:
+                state = graph.invoke({"request": body, "teacher_id": teacher["id"]}, config=config)
+            return state["result"]
+
+        return agent_stream(compute, error_details) if accepts_events(request) else compute()
 
     @app.post("/agent/intent", dependencies=[Depends(current_teacher)])
     def suggest_action(body: IntentRequest):
@@ -187,16 +229,24 @@ def register_routes(
         approval_id = body.approval_id.hex if body and body.approval_id else None
         return {"thread_id": create_conversation(db, teacher["id"], approval_id)}
 
+    @app.delete("/conversations/{thread_id}", status_code=204)
+    def remove_conversation(thread_id: UUID, teacher: dict = Depends(current_teacher)):
+        delete_conversation(db, teacher["id"], thread_id.hex, app.state.conversation_graph.checkpointer.delete_thread)
+
     @app.post("/conversations/{thread_id}/turns", response_model=ConversationResponse, response_model_exclude_unset=True)
-    def send_turn(thread_id: UUID, body: ConversationTurn, teacher: dict = Depends(current_teacher)):
-        with conversation_turn(db, teacher["id"], thread_id.hex) as initial_draft_id:
-            config = agent_config() if agent_config else {}
-            config = {**config, "configurable": {**config.get("configurable", {}), "thread_id": thread_id.hex}}
-            state = app.state.conversation_graph.invoke(
-                {"trigger": True}, config=config, durability="sync",
-                context=TurnContext(teacher["id"], body, current_time(), initial_draft_id),
-            )
-            return state["response"]
+    def send_turn(thread_id: UUID, body: ConversationTurn, request: Request, teacher: dict = Depends(current_teacher)):
+        def compute():
+            with conversation_turn(db, teacher["id"], thread_id.hex) as initial_draft_id:
+                config = agent_config() if agent_config else {}
+                config = {**config, "configurable": {**config.get("configurable", {}), "thread_id": thread_id.hex}}
+                with observe_agent(app.state.agent_tracer, "conversation", config) as config:
+                    state = app.state.conversation_graph.invoke(
+                        {"trigger": True}, config=config, durability="sync",
+                        context=TurnContext(teacher["id"], body, current_time(), initial_draft_id),
+                    )
+                return state["response"]
+
+        return agent_stream(compute, error_details) if accepts_events(request) else compute()
 
     @app.get("/approvals/{approval_id}")
     def get_preview(approval_id: UUID, teacher: dict = Depends(current_teacher)):
@@ -278,3 +328,8 @@ def register_routes(
         path, filename = exports.export_file(db, teacher["id"], approval_id.hex)
         return FileResponse(path, media_type=exports.PPTX_MEDIA_TYPE, filename=filename,
                             headers={"Cache-Control": "no-store"})
+
+    @app.get("/approvals/{approval_id}/export/docx")
+    def export_approval_docx(approval_id: UUID, teacher: dict = Depends(current_teacher)):
+        result = approvals.get_preview(db, teacher["id"], approval_id.hex)
+        return docx_response(*documents.approval_docx(result))

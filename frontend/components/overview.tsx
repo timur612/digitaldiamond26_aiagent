@@ -2,12 +2,11 @@
 
 import Link from "next/link";
 import { BookOpen, CalendarDays, CalendarRange, Clock3, ClipboardCheck, FilePenLine, Presentation, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CourseTag, EmptyState, ErrorState, IconBox, LessonMeta, Skeleton } from "./shared";
 import { actions } from "@/lib/assistant";
-import { formatDay, formatLongDay, lessonDuration, lessonKind, lessonTime } from "@/lib/dates";
+import { formatDay, lessonDuration, lessonKind, lessonTime, TIME_ZONE } from "@/lib/dates";
 import type { Action, Lesson } from "@/lib/types";
 import { courseTone } from "@/lib/utils";
 
@@ -20,6 +19,7 @@ export const quickActions = [
 
 interface Props {
   today: string;
+  now: string;
   lessons: Lesson[];
   loading: boolean;
   error: string | null;
@@ -27,23 +27,10 @@ interface Props {
   launch: (action: Action, lesson?: Lesson) => void;
 }
 
-export function Overview({ today, lessons, loading, error, retry, launch }: Props) {
-  const [calendarDay, setCalendarDay] = useState<string>();
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function updateDay() {
-      clearTimeout(timer);
-      const now = new Date();
-      setCalendarDay(new Intl.DateTimeFormat("sv-SE").format(now));
-      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-      timer = setTimeout(updateDay, midnight.getTime() - now.getTime());
-    }
-    updateDay();
-    window.addEventListener("focus", updateDay);
-    return () => { clearTimeout(timer); window.removeEventListener("focus", updateDay); };
-  }, []);
-
+export function Overview({ today, now, lessons, loading, error, retry, launch }: Props) {
+  const time = new Intl.DateTimeFormat("ru-RU", {
+    hour: "2-digit", minute: "2-digit", timeZone: TIME_ZONE,
+  }).format(new Date(now));
   const current = lessons.filter(lesson => lesson.day === today);
   const upcoming = lessons.filter(lesson => lesson.day > today);
   const total = current.reduce((sum, lesson) => sum + lessonDuration(lesson), 0);
@@ -57,7 +44,10 @@ export function Overview({ today, lessons, loading, error, retry, launch }: Prop
   return <div className="page-content overview">
     <section className="welcome">
       <div className="welcome-main">
-        {calendarDay && <h1><time dateTime={calendarDay} aria-label={formatLongDay(calendarDay)}>{formatDay(calendarDay, { day: "numeric" })}</time></h1>}
+        <h1><time dateTime={now}>
+          {formatDay(today, { day: "numeric", month: "long" })}{" "}
+          <span className="welcome-time">{time}</span>
+        </time></h1>
       </div>
       <Button asChild className="welcome-button"><Link href="/assistant"><Sparkles size={17} /> Открыть ассистента</Link></Button>
     </section>

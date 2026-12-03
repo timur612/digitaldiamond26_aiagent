@@ -1,10 +1,15 @@
 import json
 from collections.abc import Callable
 
+from pydantic import TypeAdapter, ValidationError
+
 from app.backend.schemas import Draft, Input, LessonPlan, Section
 from app.backend.services.lesson_content import draft_markdown
 from app.backend.services.presentations.catalog import LAYOUTS
-from app.backend.services.presentations.plan import SLIDE_PLAN_KEY, SlidePlan, matching_slides, slide_text
+from app.backend.services.presentations.plan import (
+    SLIDE_PLAN_KEY, SlidePlan, SlideSpec, citation_ids, matching_slides, slide_text,
+)
+from app.observability import record_error, record_retry
 
 from .gateway import LLM, ModelError, ModelOutputError
 
@@ -16,6 +21,43 @@ class LessonOutline(Input):
     practice: Section
     summary: Section
     homework: Section | None = None
+
+
+LESSON_STAGES = (
+    ("opening", "Вступление"), ("explanation", "Разбор темы"), ("practice", "Практика"),
+    ("summary", "Подведение итогов"),
+)
+SLIDE = TypeAdapter(SlideSpec)
+OUTLINE_FIELDS = (("goals", "Учебные цели"), *LESSON_STAGES, ("homework", "Домашнее задание"))
+SECTION = TypeAdapter(Section)
+
+
+def outline_preview(data: dict):
+    sections = []
+    for field, title in OUTLINE_FIELDS:
+        try:
+            body = SECTION.validate_python(data.get(field))
+        except ValidationError:
+            continue
+        sections.append(f"### {title}\n\n{body}")
+    return "\n\n".join(sections)
+
+
+def slide_preview(data: dict, available_sources: set[str]):
+    slides = data.get("slides")
+    if not isinstance(slides, list):
+        return ""
+    complete = []
+    for partial in slides[:15]:
+        try:
+            slide = SLIDE.validate_python(partial)
+        except ValidationError:
+            continue
+        if set(citation_ids(slide)) <= available_sources:
+            text = slide_text(slide)
+            if len(text["body"]) <= 800:
+                complete.append(text)
+    return draft_markdown({"slides": complete}) if complete else ""
 
 
 OUTLINE_EXAMPLE = LessonOutline(
@@ -63,10 +105,12 @@ SLIDE_INSTRUCTIONS = (
 
 def presentation_content(model: LLM, data: dict, *, instructions: str):
     sources = data.get("sources", [])
+    available_sources = {source["citation_id"] for source in sources}
     plan = model.generate_structured(
         SlidePlan, SLIDE_INSTRUCTIONS + instructions,
         json.dumps({**data, "layout_catalog": SLIDE_CATALOG}, ensure_ascii=False),
         local_example=DECK_EXAMPLE, local_format="Верни один JSON-объект SlidePlan.",
+        preview=lambda partial: slide_preview(partial, available_sources),
     )
     try:
         plan.check_evidence(sources)
@@ -92,13 +136,12 @@ def lesson_plan(model: LLM, data: dict, correction: str = ""):
         + correction,
         json.dumps(data, ensure_ascii=False), local_example=OUTLINE_EXAMPLE,
         local_format="Верни JSON с целями, четырьмя этапами и предложением домашнего задания или null.",
+        preview=outline_preview,
     )
-    sections = ("Вступление", "Разбор темы", "Практика", "Подведение итогов")
     boundaries = (0, duration // 9, duration // 3, 8 * duration // 9, duration)
-    contents = (outline.opening, outline.explanation, outline.practice, outline.summary)
     plan = LessonPlan(goals=outline.goals, homework=outline.homework, stages=[
-        {"title": title, "body": content, "minutes": end - start}
-        for title, content, start, end in zip(sections, contents, boundaries, boundaries[1:]) if end > start
+        {"title": title, "body": getattr(outline, field), "minutes": end - start}
+        for (field, title), start, end in zip(LESSON_STAGES, boundaries, boundaries[1:]) if end > start
     ])
     return plan.model_dump()
 
@@ -146,10 +189,16 @@ def prepare_draft(
     try:
         content = draft_body(llm, data, outline=outline)
     except ModelOutputError:
+        record_error("draft_output")
         if not repair_output:
             raise
-        content = draft_body(llm, data, outline=outline,
-                             correction=" Исправь формат ответа и уложись в указанные ограничения.")
+        record_retry("draft_output")
+        try:
+            content = draft_body(llm, data, outline=outline,
+                                 correction=" Исправь формат ответа и уложись в указанные ограничения.")
+        except ModelOutputError:
+            record_error("draft_output")
+            raise
     result = {
         "kind": request.kind, "title": request.title, **content,
         "due_at": request.due_at.isoformat() if request.due_at else None, "rubric": request.rubric,

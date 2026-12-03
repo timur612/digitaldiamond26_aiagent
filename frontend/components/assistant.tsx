@@ -2,22 +2,22 @@
 
 import {
   BookOpen, CalendarDays, Check, FileText, History, LoaderCircle, MessageSquare, PanelRight,
-  Paperclip, Plus, Presentation, Send, Sparkles, Square, X,
+  Paperclip, Plus, Presentation, Send, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { AgentResult, AgentTools, SourceLinks, SourcePreview } from "./agent-results";
-import { BrandMark, ErrorState, IconBox, LessonSummary, Select, Skeleton } from "./shared";
+import { AgentProgressView, AgentResult, AgentTools, SourceLinks, SourcePreview } from "./agent-results";
+import { BrandMark, Dialog, ErrorState, IconBox, LessonSummary, Select } from "./shared";
 import { Button } from "@/components/ui/button";
 import { ApiError, api, errorText } from "@/lib/api";
 import { isTextAttachment, textAttachmentAccept } from "@/lib/attachments";
-import { actions, makePrompt, sendToAgent, tool } from "@/lib/assistant";
+import { actions, initialProgress, makePrompt, sendToAgent, tool, updateProgress, type AgentProgress } from "@/lib/assistant";
 import { formatDay } from "@/lib/dates";
 import type { Action, Artifact, Attachment, ChatSession, Course, Lesson, Message, Source, SourceLink, Teacher, ToolCall } from "@/lib/types";
 import { citationId, cn, scopeOf, teacherName } from "@/lib/utils";
 
 export interface AssistantLaunch { id: string; action: Action; lesson?: Lesson; }
 type ModelStatus = "unchecked" | "connected" | "unavailable";
-type Pending = { session: string; controller: AbortController; calls: ToolCall[] };
+type Pending = { session: string; controller: AbortController; calls: ToolCall[]; progress: AgentProgress };
 
 const limits = { count: 4, chars: 15500 };
 const recommendations = [
@@ -61,7 +61,7 @@ interface Props {
 export function Assistant({ teacher, today, lessons, launch, consume, visible }: Props) {
   const key = `lectra-chats-v1:${teacher.username}`;
   const [sessions, setSessions] = useState(() => restore(key));
-  const [id, setId] = useState(() => sessions[0]?.id);
+  const [id, setId] = useState<string | undefined>(() => sessions[0]?.id);
   const [draft, setDraft] = useState("");
   const [preset, setPreset] = useState<Action>();
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -72,6 +72,9 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
   const [error, setError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);
   const [history, setHistory] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<ChatSession>();
+  const [removingChat, setRemovingChat] = useState(false);
+  const [removeError, setRemoveError] = useState("");
   const [context, setContext] = useState(showContextByDefault);
   const [sourcePreview, setSourcePreview] = useState<SourceLink | null>(null);
   const [related, setRelated] = useState<{ key: string; sources?: Source[]; error?: string }>();
@@ -80,6 +83,7 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
   const fileInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
+  const followScroll = useRef(true);
   const activeRequest = useRef<AbortController | null>(null);
   const seenLaunch = useRef<string | null>(null);
   const session = sessions.find(item => item.id === id);
@@ -120,7 +124,11 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
   }, [lookupKey, query, reviewMode, scope]);
 
   useEffect(() => {
-    if (visible && scrollArea.current) scrollArea.current.scrollTop = scrollArea.current.scrollHeight;
+    followScroll.current = true;
+  }, [id, visible]);
+
+  useEffect(() => {
+    if (visible && followScroll.current && scrollArea.current) scrollArea.current.scrollTop = scrollArea.current.scrollHeight;
   }, [id, session?.messages, pending, visible]);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
@@ -171,6 +179,30 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
     setHistory(false);
   }
 
+  async function removeChat() {
+    if (!removeTarget || removingChat || pending?.session === removeTarget.id) return;
+    setRemovingChat(true);
+    setRemoveError("");
+    try {
+      const threads = new Set([...(removeTarget.threadIds ?? []), removeTarget.threadId]);
+      for (const thread of threads) {
+        if (!thread) continue;
+        try { await api.removeConversation(thread); }
+        catch (reason) { if (!(reason instanceof ApiError && reason.status === 404)) throw reason; }
+      }
+      setSessions(items => items.filter(item => item.id !== removeTarget.id));
+      if (id === removeTarget.id) {
+        resetComposer();
+        setId(sessions.find(item => item.id !== removeTarget.id)?.id);
+      }
+      setRemoveTarget(undefined);
+    } catch (reason) {
+      setRemoveError(errorText(reason));
+    } finally {
+      setRemovingChat(false);
+    }
+  }
+
   async function attach(event: ChangeEvent<HTMLInputElement>) {
     const incoming = Array.from(event.target.files ?? []);
     event.target.value = "";
@@ -214,7 +246,8 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
     };
     const controller = new AbortController();
     activeRequest.current = controller;
-    setPending({ session: chat.id, controller, calls: [] });
+    followScroll.current = true;
+    setPending({ session: chat.id, controller, calls: [], progress: initialProgress });
     setId(chat.id);
     setSessions(items => [started, ...items.filter(item => item.id !== chat.id)]);
     setDraft("");
@@ -230,7 +263,11 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
           calls.set(call.name, call);
           setPending(item => item?.controller === controller ? { ...item, calls: [...calls.values()] } : item);
         },
-        threadId => updateSession(chat.id, item => ({ ...item, threadId })),
+        threadId => updateSession(chat.id, item => ({
+          ...item, threadId, threadIds: [...new Set([...(item.threadIds ?? []), threadId])],
+        })),
+        event => setPending(item => item?.controller === controller && !controller.signal.aborted
+          ? { ...item, progress: updateProgress(item.progress, event) } : item),
       );
       if (controller.signal.aborted) throw new DOMException("Остановлено", "AbortError");
       if (result.response.modelUsed) setModel("connected");
@@ -255,7 +292,7 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
   }
 
   const hasMessages = Boolean(session?.messages.length);
-  const runningHere = pending?.session === id;
+  const runningHere = pending && pending.session === id;
   const showContext = Boolean(lesson && context);
   const status = { unchecked: "Через FastAPI", connected: "Подключён", unavailable: "Недоступен" }[model];
 
@@ -263,10 +300,15 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
     <aside className="chat-history" aria-label="История диалогов">
       <div className="history-heading"><span><History size={17} /> Диалоги</span><Button size="icon" variant="ghost" aria-label="Закрыть историю" className="history-close" onClick={() => setHistory(false)}><X size={18} /></Button></div>
       <Button variant="outline" className="new-chat" onClick={() => start()}><Plus size={18} /> Новый диалог</Button>
-      <div className="history-list">{sessions.filter(item => item.messages.length).length
-        ? sessions.filter(item => item.messages.length).map(item => <button type="button" key={item.id} className={cn("history-item", item.id === id && "active")} onClick={() => openSession(item)}>
-          <MessageSquare size={16} /><span>{item.title}</span>{pending?.session === item.id && <LoaderCircle size={15} className="spin" />}
-        </button>)
+      <div className="history-list">{sessions.some(item => item.messages.length)
+        ? sessions.filter(item => item.messages.length).map(item => <div key={item.id} className="history-row">
+          <button type="button" className={cn("history-item", item.id === id && "active")} onClick={() => openSession(item)}>
+            <MessageSquare size={16} /><span>{item.title}</span>{pending?.session === item.id && <LoaderCircle size={15} className="spin" />}
+          </button>
+          <Button size="icon" variant="ghost" className="delete-material" title="Удалить диалог"
+            aria-label={`Удалить диалог «${item.title}»`} disabled={pending?.session === item.id}
+            onClick={() => { setRemoveTarget(item); setRemoveError(""); }}><Trash2 size={16} /></Button>
+        </div>)
         : <p>Здесь появятся ваши диалоги.</p>}</div>
     </aside>
     {history && <button type="button" className="history-backdrop" aria-label="Закрыть историю" onClick={() => setHistory(false)} />}
@@ -280,7 +322,10 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
         {lesson && <Button variant={showContext ? "soft" : "ghost"} size="icon" aria-label={showContext ? "Свернуть контекст" : "Открыть контекст"} title="Контекст занятия" aria-pressed={showContext} onClick={() => setContext(value => !value)}><PanelRight size={19} /></Button>}
       </header>
 
-      <div className="chat-scroll" ref={scrollArea}>
+      <div className="chat-scroll" ref={scrollArea} onScroll={event => {
+        const area = event.currentTarget;
+        followScroll.current = area.scrollHeight - area.scrollTop - area.clientHeight < 64;
+      }}>
         {!hasMessages ? <div className="chat-welcome">
           <IconBox className="welcome-sparkles"><Sparkles size={26} /></IconBox>
           <h1>Чем займёмся сегодня?</h1>
@@ -303,7 +348,10 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
           </article>)}
           {runningHere && <article className="message agent-message running-message">
             <div className="message-header"><BrandMark /><strong>Lectra AI</strong></div>
-            <div className="message-content"><p role="status"><LoaderCircle className="spin" size={17} /> Выполняю запрос…</p><AgentTools calls={[...pending.calls.filter(call => call.name !== "format_answer"), pending.calls.find(call => call.name === "format_answer") ?? tool("format_answer", "waiting")]} /></div>
+            <div className="message-content">
+              <AgentProgressView progress={pending.progress} label={pending.progress.text ? "Формируем ответ…" : "Выполняем запрос…"} />
+              <AgentTools calls={[...pending.calls.filter(call => call.name !== "format_answer"), pending.calls.find(call => call.name === "format_answer") ?? tool("format_answer", "waiting")]} />
+            </div>
           </article>}
         </div>}
       </div>
@@ -321,6 +369,7 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
               <option value="">{lookupKey && !lookup ? "Поиск…" : lookup?.error ? "Ошибка поиска" : assignments.length ? "Выберите задание" : "Нет совпадений"}</option>
               {assignments.map(source => <option key={source.id} value={source.id}>{source.title}</option>)}
             </Select></label>
+            {lookupKey && !lookup && <p className="agent-progress-status" role="status"><LoaderCircle size={16} className="spin" aria-hidden />Идёт поиск заданий…</p>}
             {lookup?.error && <ErrorState message={lookup.error} retry={() => setLookupVersion(value => value + 1)} />}
           </div>}
           {Boolean(files.length) && <div className="attached-files">{files.map((file, index) => <span className="chat-file" key={`${file.name}/${index}`}><Paperclip size={14} />{file.name}<button type="button" aria-label={`Удалить файл ${file.name}`} onClick={() => setFiles(items => items.filter((_, position) => position !== index))}><X size={15} /></button></span>)}</div>}
@@ -353,7 +402,7 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
         <LessonSummary lesson={lesson} />
         <section>
           <h3>Связанные материалы</h3>
-          {lookupKey && !lookup ? <Skeleton className="context-skeleton" /> : lookup?.error
+          {lookupKey && !lookup ? <p className="agent-progress-status" role="status"><LoaderCircle size={16} className="spin" aria-hidden />Идёт поиск материалов…</p> : lookup?.error
             ? <ErrorState message={lookup.error} retry={() => setLookupVersion(value => value + 1)} />
             : sources.length ? <SourceLinks sources={sources} onOpen={setSourcePreview} /> : <p className="muted">Материалы по теме не найдены.</p>}
         </section>
@@ -366,6 +415,18 @@ export function Assistant({ teacher, today, lessons, launch, consume, visible }:
         </section>
       </div>
     </aside>}
+    {removeTarget && <Dialog title="Удалить диалог?" onClose={() => { if (!removingChat) setRemoveTarget(undefined); }}>
+      <div className="delete-material-dialog">
+        <p>«{removeTarget.title}» исчезнет из истории диалогов.</p>
+        {removeError && <ErrorState message={removeError} />}
+        <div className="material-actions">
+          <Button variant="outline" disabled={removingChat} onClick={() => setRemoveTarget(undefined)}>Отмена</Button>
+          <Button className="delete-material-confirm" disabled={removingChat} onClick={() => void removeChat()}>
+            {removingChat ? <LoaderCircle size={16} className="spin" /> : <Trash2 size={16} />}Удалить
+          </Button>
+        </div>
+      </div>
+    </Dialog>}
     {sourcePreview && <SourcePreview key={citationId(sourcePreview)} source={sourcePreview} onClose={() => setSourcePreview(null)} />}
   </div>;
 }

@@ -5,7 +5,9 @@ from threading import Event, Thread
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from fastapi.responses import Response
 from langchain_core.runnables import RunnableConfig
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.concurrency import run_in_threadpool
 
 from .agent.actions import create_action_graph
@@ -17,6 +19,7 @@ from .backend.api.http import register_routes
 from .backend.clock import lesson_time
 from .backend.db.database import Database
 from .backend.services import exports, material_index
+from .observability import METRICS, agent_tracer
 from .rag.indexing import embeddings, vector_index
 
 __all__ = ["app", "create_app"]
@@ -42,7 +45,8 @@ def create_app(
         elif db.dsn and (semantic_model := embeddings.semantic_model()):
             await run_in_threadpool(embeddings.encoder, semantic_model)
 
-        with conversation_checkpointer(db) as checkpointer:
+        with conversation_checkpointer(db) as checkpointer, agent_tracer() as tracer:
+            app.state.agent_tracer = tracer
             app.state.conversation_graph = create_conversation_graph(db, model, graph, checkpointer, router=router)
             stop = Event()
             workers = [Thread(target=exports.run_export_worker, args=(db, stop), daemon=True, name="pptx-worker")]
@@ -58,6 +62,11 @@ def create_app(
                     worker.join(timeout=6)
 
     app = FastAPI(title="Lectra AI", lifespan=lifespan)
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics():
+        return Response(generate_latest(METRICS), media_type=CONTENT_TYPE_LATEST)
+
     register_routes(app, db, model, graph, agent_config=agent_config, current_time=current_time)
     return app
 

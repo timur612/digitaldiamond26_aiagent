@@ -103,12 +103,21 @@ export interface ConversationResponse {
   result?: AgentPayload;
 }
 
-type AgentEvent<T> =
+export type AgentProgressEvent =
+  | { type: "search"; id: string; active: boolean }
+  | { type: "preview"; text: string };
+
+interface StreamHandlers {
+  onTool?: (tool: ToolCall) => void;
+  onProgress?: (event: AgentProgressEvent) => void;
+}
+
+type AgentEvent<T> = AgentProgressEvent
   | { type: "tool"; tool: ToolCall }
   | { type: "result"; result: T }
-  | { type: "error"; message: string };
+  | { type: "error"; status?: number; message: string };
 
-async function readEvents<T>(response: Response, onTool?: (tool: ToolCall) => void): Promise<T> {
+async function readEvents<T>(response: Response, handlers?: StreamHandlers): Promise<T> {
   if (!response.body) throw new ApiError(502, "События агента недоступны");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -118,9 +127,10 @@ async function readEvents<T>(response: Response, onTool?: (tool: ToolCall) => vo
     const data = record.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
     if (!data || data === "[DONE]") return;
     const event = JSON.parse(data) as AgentEvent<T>;
-    if (event.type === "tool") onTool?.(event.tool);
+    if (event.type === "tool") handlers?.onTool?.(event.tool);
+    if (event.type === "search" || event.type === "preview") handlers?.onProgress?.(event);
     if (event.type === "result") final = event.result;
-    if (event.type === "error") throw new ApiError(502, event.message);
+    if (event.type === "error") throw new ApiError(event.status ?? 502, event.message);
   }
 
   try {
@@ -141,19 +151,19 @@ async function readEvents<T>(response: Response, onTool?: (tool: ToolCall) => vo
 }
 
 async function request<T>(
-  path: string, body?: object, signal?: AbortSignal, onTool?: (tool: ToolCall) => void, method = body ? "POST" : "GET",
+  path: string, body?: object, signal?: AbortSignal, handlers?: StreamHandlers, method = body ? "POST" : "GET",
 ): Promise<T> {
   const multipart = body instanceof FormData;
   const response = await fetch(`${API}${path}`, {
     method,
-    headers: { ...(body && !multipart && { "Content-Type": "application/json" }), Accept: onTool ? "application/json, text/event-stream" : "application/json" },
+    headers: { ...(body && !multipart && { "Content-Type": "application/json" }), Accept: handlers ? "text/event-stream, application/json" : "application/json" },
     body: multipart ? body : body && JSON.stringify(body),
     cache: "no-store",
     signal,
   });
   if (!response.ok) throw await responseError(response);
   if (response.status === 204) return undefined as T;
-  if (response.headers.get("content-type")?.includes("text/event-stream")) return readEvents<T>(response, onTool);
+  if (response.headers.get("content-type")?.includes("text/event-stream")) return readEvents<T>(response, handlers);
   return response.json() as Promise<T>;
 }
 
@@ -171,6 +181,13 @@ async function materialDownload(scope: Scope, id: string, action: "calendar" | "
   const response = await fetch(`${API}/materials/${encodeURIComponent(id)}/${action}?${scopeQuery(scope)}`, { cache: "no-store" });
   if (!response.ok) throw await responseError(response);
   return response.blob();
+}
+
+async function docxDownload(path: string) {
+  const response = await fetch(`${API}${path}`, { cache: "no-store" });
+  if (!response.ok) throw await responseError(response);
+  const name = response.headers.get("content-disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  return { file: await response.blob(), filename: name ? decodeURIComponent(name) : "lectra.docx" };
 }
 
 export const api = {
@@ -198,12 +215,16 @@ export const api = {
   },
   calendarPlan: (scope: Scope, id: string) => materialDownload(scope, id, "calendar"),
   materialFile: (scope: Scope, id: string) => materialDownload(scope, id, "download"),
-  run: (payload: AgentRequest, signal: AbortSignal, onTool: (tool: ToolCall) => void) =>
-    request<AgentPayload>("/agent", payload, signal, onTool),
+  removeMaterial: (scope: Scope, id: string) =>
+    request<void>(`/materials/${encodeURIComponent(id)}?${scopeQuery(scope)}`, undefined, undefined, undefined, "DELETE"),
+  run: (payload: AgentRequest, signal: AbortSignal, handlers: StreamHandlers) =>
+    request<AgentPayload>("/agent", payload, signal, handlers),
   conversation: (approvalId: string | undefined, signal: AbortSignal) =>
     request<{ thread_id: string }>("/conversations", { approval_id: approvalId }, signal),
-  turn: (thread: string, text: string, signal: AbortSignal, onTool: (tool: ToolCall) => void) =>
-    request<ConversationResponse>(`/conversations/${thread}/turns`, { text }, signal, onTool),
+  removeConversation: (thread: string) =>
+    request<void>(`/conversations/${thread}`, undefined, undefined, undefined, "DELETE"),
+  turn: (thread: string, text: string, signal: AbortSignal, handlers: StreamHandlers) =>
+    request<ConversationResponse>(`/conversations/${thread}/turns`, { text }, signal, handlers),
   decide: (id: string, confirm: boolean) =>
     request<Approval>(`/approvals/${id}/${confirm ? "confirm" : "cancel"}`, {}),
   draft: (id: string, signal?: AbortSignal) => request<Approval>(`/approvals/${id}`, undefined, signal),
@@ -213,15 +234,16 @@ export const api = {
   attachDraft: (lessonId: string, id: string) => request<Approval>(`/lessons/${encodeURIComponent(lessonId)}/drafts/${id}`, {}),
   removeLessonMaterial: (lessonId: string, id: string) =>
     request<void>(`/lessons/${encodeURIComponent(lessonId)}/drafts/${id}`, undefined, undefined, undefined, "DELETE"),
-  generateDraft: (payload: Extract<AgentRequest, { action: "draft" }>, signal?: AbortSignal) =>
-    request<Approval>("/agent", payload, signal),
-  reviewWork: (payload: Extract<AgentRequest, { action: "review" }>, signal?: AbortSignal) =>
-    request<Approval>("/agent", payload, signal),
+  generateDraft: (payload: Extract<AgentRequest, { action: "draft" }>, signal: AbortSignal, onProgress: (event: AgentProgressEvent) => void) =>
+    request<Approval>("/agent", payload, signal, { onProgress }),
+  reviewWork: (payload: Extract<AgentRequest, { action: "review" }>, signal: AbortSignal, onProgress: (event: AgentProgressEvent) => void) =>
+    request<Approval>("/agent", payload, signal, { onProgress }),
   versions: (id: string, signal?: AbortSignal) => request<{ drafts: Approval[] }>(`/drafts/${id}/versions`, undefined, signal),
   revise: (id: string, edits: DraftEdits) => request<Approval>(`/approvals/${id}`, edits, undefined, undefined, "PATCH"),
   startExport: (id: string) => request<{ status: ExportStatus }>(`/approvals/${id}/export`, {}),
   exportStatus: (id: string, signal?: AbortSignal) => request<{ status: ExportStatus }>(`/approvals/${id}/export`, undefined, signal),
   exportUrl: (id: string) => `${API}/approvals/${id}/export/download`,
+  approvalDocx: (id: string) => docxDownload(`/approvals/${id}/export/docx`),
 };
 
 export function errorText(error: unknown) {

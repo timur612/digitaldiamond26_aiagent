@@ -13,12 +13,14 @@ from app.backend.db.database import Forbidden, NotFound, teaching_pairs
 from app.backend.schemas import AgentRequest, ConversationResponse, Draft
 from app.backend.services import approvals
 from app.backend.services.retrieval import NO_EVIDENCE, SEARCH_UNAVAILABLE, search_result, source_excerpt
+from app.observability import record_error, record_retry
 from app.rag.indexing.vector_index import enabled as hybrid_enabled
 
 from .dialogue import deadline_from, scope_matches, scope_of
 from .draft import revise_content
 from .gateway import ModelOutputError, message_text
 from .intent import ROUTE_ACTIONS, query_text, route_turn, routing_model, workflow_for
+from .progress import has_listener, preview
 from .prompts import conversation_prompt
 from .query_planner import needs_cutoff
 from .state import ConversationState, TurnContext
@@ -32,6 +34,7 @@ MAX_HISTORY_TURNS = 2
 MAX_PARALLEL_CALLS = 5
 MAX_REPAIRS = 1
 CITATION = re.compile(r"\[\[source:([^\]\r\n]*)\]\]")
+TRUSTED_STATUSES = {"ok", "clarify", "no_evidence", "unavailable", "not_found"}
 ROUTING_RESPONSES = {
     "direct_response": {"action": "chat", "answer": (
         "Я помогаю с расписанием, материалами курсов, подготовкой занятий и проверкой работ."
@@ -96,6 +99,10 @@ def tool_data(message):
     if message.status == "error":
         return {}
     return json.loads(message.content)
+
+
+def trusted_outputs(outputs):
+    return any(output.get("status") in TRUSTED_STATUSES for output in outputs)
 
 
 def prompt_message(message):
@@ -291,6 +298,10 @@ def create_conversation_graph(db, model, tools, checkpointer, *, router=routing_
             latest = turn_messages(history)
             history = [*completed_history(history[:-len(latest)], without_tools=True), *latest]
         messages = [SystemMessage(content=prompt), *(prompt_message(message) for message in history)]
+        if has_listener() and (not tools_for_turn or trusted_outputs(
+            tool_data(message) for message in turn_messages(state["messages"]) if isinstance(message, ToolMessage)
+        )):
+            config = {**config, "metadata": {**config.get("metadata", {}), "preview_answer": True}}
         return {"candidate": model().converse(messages, tools_for_turn, config)}
 
     def validate_model(state: ConversationState):
@@ -313,9 +324,7 @@ def create_conversation_graph(db, model, tools, checkpointer, *, router=routing_
                 return {"validation_error": "Верни содержательный ответ или короткое уточнение."}
             outputs = [tool_data(message) for message in turn_messages(state["messages"])
                        if isinstance(message, ToolMessage)]
-            trusted = any(output.get("status") in {"ok", "clarify", "no_evidence", "unavailable", "not_found"}
-                          for output in outputs)
-            if not trusted and not answer.endswith("?") and registry.for_route(state["route"]):
+            if not trusted_outputs(outputs) and not answer.endswith("?") and registry.for_route(state["route"]):
                 return {"validation_error": "Запроси сведения через нужный инструмент или задай уточняющий вопрос."}
             if references := CITATION.findall(answer):
                 sources = turn_sources(outputs, state["study_context"].get("scope"))["sources"]
@@ -326,10 +335,13 @@ def create_conversation_graph(db, model, tools, checkpointer, *, router=routing_
 
     def after_validation(state: ConversationState):
         if state["validation_error"]:
+            preview("")
+            record_error("conversation_output")
             return "repair" if state["repair_attempts"] < MAX_REPAIRS else "fallback"
         return "tools" if state["candidate"].tool_calls else "finalize"
 
     def repair(state: ConversationState):
+        record_retry("conversation_output")
         return {"repair_attempts": state["repair_attempts"] + 1}
 
     def fallback(state: ConversationState):
@@ -467,6 +479,8 @@ def create_conversation_graph(db, model, tools, checkpointer, *, router=routing_
 
     def respond(state: ConversationState):
         response = ConversationResponse.model_validate({**state["response"], "workflow": workflow_for(state["route"])})
+        if response.action not in {"draft", "review"} and (text := response.answer or response.question):
+            preview(text)
         return {"response": response.model_dump(mode="json", exclude_unset=True)}
 
     graph = StateGraph(ConversationState, context_schema=TurnContext)

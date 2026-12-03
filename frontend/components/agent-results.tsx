@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, Circle, CircleAlert, Download, ExternalLink, FileText, LoaderCircle, Workflow } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleAlert, Download, ExternalLink, FileText, LoaderCircle, Workflow } from "lucide-react";
 import type { Nodes, Parents, Root } from "mdast";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -8,12 +8,12 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import { api, errorText } from "@/lib/api";
-import { toArtifact } from "@/lib/assistant";
+import { toArtifact, type AgentProgress } from "@/lib/assistant";
 import { chunkReference, citationLabel } from "@/lib/citations";
 import { TIME_ZONE } from "@/lib/dates";
-import type { AgentResponse, Artifact, Source, SourceLink, ToolCall } from "@/lib/types";
-import { citationId } from "@/lib/utils";
-import { Dialog, ErrorState, IconBox, LessonSummary } from "./shared";
+import type { AgentResponse, Artifact, Slide, Source, SourceLink, ToolCall } from "@/lib/types";
+import { citationId, downloadBlob } from "@/lib/utils";
+import { Dialog, ErrorState, IconBox, LessonSummary, Select } from "./shared";
 
 function remarkDraftCitations() {
   function visit(parent: Parents) {
@@ -57,8 +57,67 @@ export function Markdown({ children, citations }: {
       return <a {...props} target="_blank" rel="noreferrer" />;
     },
     img: ({ alt }) => <span>{alt}</span>,
-    table: props => <div className="markdown-table"><table {...props} /></div>,
+    table: ({ node: _node, ...props }) => <div className="markdown-table"><table {...props} /></div>,
   }}>{children}</ReactMarkdown></div>;
+}
+
+export function AgentProgressView({ progress, label }: { progress: AgentProgress; label: string }) {
+  const searching = progress.searches.length > 0;
+  return <div className="agent-progress">
+    <p className="agent-progress-status" role="status">
+      <LoaderCircle className="spin" size={17} aria-hidden />{searching ? "Идёт поиск материалов…" : label}
+    </p>
+    {progress.text && <div className="document-preview" aria-live="off"><Markdown>{progress.text}</Markdown></div>}
+  </div>;
+}
+
+export function PresentationPreview({ slides }: { slides: Slide[] }) {
+  const [selected, setSelected] = useState(0);
+  const index = Math.min(selected, slides.length - 1);
+  const slide = slides[index];
+  if (!slide) return null;
+  return <section className="presentation-preview" aria-label="Эскиз слайдов">
+    <figure className="slide-preview" data-first={index === 0} aria-live="polite">
+      <div className="slide-preview-content" tabIndex={0} aria-label="Содержание слайда">
+        <h3>{slide.title || "Без заголовка"}</h3>
+        <Markdown>{slide.body}</Markdown>
+      </div>
+    </figure>
+    <div className="slide-navigation">
+      <Button variant="outline" size="icon" aria-label="Предыдущий слайд" disabled={index === 0}
+        onClick={() => setSelected(index - 1)}><ChevronLeft size={17} /></Button>
+      <Select aria-label="Выбрать слайд" value={index} onChange={event => setSelected(Number(event.target.value))}>
+        {slides.map((item, position) => <option key={position} value={position}>{position + 1} из {slides.length} · {item.title || "Без заголовка"}</option>)}
+      </Select>
+      <Button variant="outline" size="icon" aria-label="Следующий слайд" disabled={index === slides.length - 1}
+        onClick={() => setSelected(index + 1)}><ChevronRight size={17} /></Button>
+    </div>
+  </section>;
+}
+
+export function DownloadDocx({ id, disabled }: { id: string; disabled?: boolean }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function download() {
+    setPending(true);
+    setError("");
+    try {
+      const { file, filename } = await api.approvalDocx(id);
+      downloadBlob(file, filename);
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <>
+    <Button variant="outline" size="sm" disabled={disabled || pending} onClick={() => void download()}>
+      {pending ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать DOCX
+    </Button>
+    {error && <ErrorState message={error} />}
+  </>;
 }
 
 const toolStatus = {
@@ -145,12 +204,8 @@ function formatDeadline(timestamp: string) {
 }
 
 function download(artifact: Artifact) {
-  const url = URL.createObjectURL(new Blob([`# ${artifact.title}\n\n${artifact.body}`], { type: "text/markdown;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${artifact.title.replace(/[^\p{L}\p{N} -]/gu, "").trim() || "lectra"}.md`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const file = new Blob([`# ${artifact.title}\n\n${artifact.body}`], { type: "text/markdown;charset=utf-8" });
+  downloadBlob(file, `${artifact.title.replace(/[^\p{L}\p{N} -]/gu, "").trim() || "lectra"}.md`);
 }
 
 export function ArtifactCard({ artifact, onChange }: { artifact: Artifact; onChange: (artifact: Artifact) => void }) {
@@ -175,13 +230,17 @@ export function ArtifactCard({ artifact, onChange }: { artifact: Artifact; onCha
       <div><strong>{artifact.title}</strong><small>{artifactStatus[artifact.status]}</small></div>
       {artifact.body && <Button size="icon" variant="ghost" aria-label="Скачать Markdown" title="Скачать Markdown" onClick={() => download(artifact)}><Download size={17} /></Button>}
     </div>
-    {artifact.body && <Markdown>{artifact.body}</Markdown>}
+    {artifact.slides?.length ? <PresentationPreview slides={artifact.slides} />
+      : artifact.body && <div className="document-preview"><Markdown>{artifact.body}</Markdown></div>}
     {artifact.criteria && <div className="rubric">
       <strong>{artifact.points} / {artifact.maxPoints} баллов</strong>
       {Object.entries(artifact.criteria).map(([name, criterion]) => <div key={name}><span>{name}</span><strong>{criterion.points} / {criterion.max_points}</strong><p>{criterion.feedback}</p></div>)}
     </div>}
     {artifact.dueAt && <p className="muted">Срок сдачи — {formatDeadline(artifact.dueAt)}</p>}
-    {artifact.kind !== "review" && <Button asChild variant="outline" size="sm"><Link href={`/courses?draft=${artifact.id}`}>Открыть в дисциплине</Link></Button>}
+    <div className="draft-actions">
+      <DownloadDocx id={artifact.id} />
+      {artifact.kind !== "review" && <Button asChild variant="outline" size="sm"><Link href={`/courses?draft=${artifact.id}`}>Открыть в дисциплине</Link></Button>}
+    </div>
     {artifact.status === "pending" && <div className="artifact-controls">
       <Button size="sm" disabled={busy || !artifact.canConfirm} onClick={() => decide(true)}>{busy && <LoaderCircle className="spin" size={15} />}{artifact.kind === "review" ? "Сохранить оценку" : "Подтвердить и сохранить"}</Button>
       <Button variant="outline" size="sm" disabled={busy} onClick={() => decide(false)}>Отменить черновик</Button>

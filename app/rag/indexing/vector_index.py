@@ -4,6 +4,8 @@ from math import isfinite
 from threading import RLock
 from uuid import uuid5
 
+from app.observability import RAG_LATENCY
+
 from ..ingestion.structure import approximate_tokens
 
 MODEL_ID = "ai-sage/Giga-Embeddings-instruct-480M-0826"
@@ -28,7 +30,7 @@ def enabled():
 def tokenizer():
     from transformers import AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(MODEL_ID, revision=MODEL_REVISION)
+    return AutoTokenizer.from_pretrained(MODEL_ID, revision=MODEL_REVISION, trust_remote_code=False)
 
 
 def token_count(text):
@@ -74,17 +76,24 @@ def encode(texts):
     return vectors.tolist()
 
 
-def rerank(query, candidates):
-    if not candidates:
-        return []
+def rerank_batch(branches):
+    pairs = [(query, row) for query, candidates in branches for row in candidates]
+    if not pairs:
+        return [[] for _ in branches]
     with MODEL_LOCK:
         scores = cross_encoder().predict(
-            [(query, row["fragment"]) for row in candidates], batch_size=8, show_progress_bar=False,
+            [(query, row["fragment"]) for query, row in pairs], batch_size=8, show_progress_bar=False,
         )
-    ranked = [dict(row, score=float(score)) for row, score in zip(candidates, scores, strict=True)]
-    if any(not isfinite(row["score"]) for row in ranked):
+    scored = [dict(row, score=float(score)) for (_, row), score in zip(pairs, scores, strict=True)]
+    if any(not isfinite(row["score"]) for row in scored):
         raise ValueError("The reranker produced a non-finite score")
-    return sorted(ranked, key=lambda row: -row["score"])
+    rankings = []
+    start = 0
+    for _, candidates in branches:
+        end = start + len(candidates)
+        rankings.append(sorted(scored[start:end], key=lambda row: -row["score"]))
+        start = end
+    return rankings
 
 
 @lru_cache(maxsize=4)
@@ -103,7 +112,11 @@ class VectorIndex:
         self.namespace = namespace
         self.client = qdrant_client(os.environ["LECTRA_QDRANT_URL"], os.getenv("LECTRA_QDRANT_API_KEY"))
         self.collection = os.getenv("LECTRA_QDRANT_COLLECTION", f"lectra_giga_{MODEL_REVISION[:8]}_v1")
-        if not self.client.collection_exists(self.collection):
+        try:
+            info = self.client.get_collection(self.collection)
+        except UnexpectedResponse as exc:
+            if exc.status_code != 404:
+                raise
             try:
                 self.client.create_collection(self.collection, vectors_config={
                     "dense": models.VectorParams(size=DIMENSIONS, distance=models.Distance.COSINE),
@@ -111,7 +124,7 @@ class VectorIndex:
             except UnexpectedResponse:
                 if not self.client.collection_exists(self.collection):
                     raise
-        info = self.client.get_collection(self.collection)
+            info = self.client.get_collection(self.collection)
         vectors = info.config.params.vectors
         dense = vectors.get("dense") if isinstance(vectors, dict) else None
         if not dense or dense.size != DIMENSIONS or dense.distance != models.Distance.COSINE:
@@ -154,14 +167,18 @@ class VectorIndex:
                     self.models.PointStruct(id=marker, vector={}, payload={"namespace": str(self.namespace)}),
                 ], wait=True)
 
-    def search(self, query, versions, limit):
+    def search_batch(self, queries, versions, limit):
         filter_ = self.models.Filter(must=[
             self.models.FieldCondition(key="namespace", match=self.models.MatchValue(value=str(self.namespace))),
             self.models.FieldCondition(key="version", match=self.models.MatchAny(any=versions)),
         ])
-        vector, = encode([f"Instruct: {INSTRUCTION}\nQuery: {query}"])
-        points = self.client.query_points(
-            self.collection, query=vector, using="dense", query_filter=filter_,
-            with_payload=["chunk_id"], limit=limit,
-        ).points
-        return [point.payload["chunk_id"] for point in points]
+        with RAG_LATENCY.labels("query_embeddings").time():
+            vectors = encode([f"Instruct: {INSTRUCTION}\nQuery: {query}" for query in queries])
+        requests = [
+            self.models.QueryRequest(query=vector, using="dense", filter=filter_,
+                                     with_payload=["chunk_id"], limit=limit)
+            for vector in vectors
+        ]
+        with RAG_LATENCY.labels("qdrant").time():
+            results = self.client.query_batch_points(self.collection, requests)
+        return [[point.payload["chunk_id"] for point in result.points] for result in results]

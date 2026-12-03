@@ -6,6 +6,8 @@ from itertools import zip_longest
 import psycopg
 from psycopg.types.json import Jsonb
 
+from app.observability import RAG_LATENCY
+
 from .indexing import vector_index
 from .indexing.embeddings import FEATURE_MODEL, feature_vector, semantic_model, semantic_vectors
 from .ingestion.structure import ChunkGroup, Fragment
@@ -212,33 +214,43 @@ def active_versions(connection, course=None, group=None, kind=None, *, cutoff=No
     return [row["id"] for row in rows]
 
 
-def bm25(connection, versions, query, limit):
-    return connection.execute(
-        """WITH terms AS (
-               SELECT to_tsquery('pg_catalog.russian', coalesce(string_agg(quote_literal(m[1]), ' | '), '')) AS tsq
-               FROM regexp_matches(%(query)s, %(token_pattern)s, 'g') AS m
-           ), lexemes AS (
-               SELECT tsvector_to_array(to_tsvector('pg_catalog.russian', %(query)s)) AS words
+def bm25_batch(connection, versions, queries, limit):
+    rows = connection.execute(
+        """WITH branches AS MATERIALIZED (
+               SELECT branch.position, terms.tsq,
+                      tsvector_to_array(to_tsvector('pg_catalog.russian', branch.query)) AS words
+               FROM unnest(%(queries)s::text[]) WITH ORDINALITY AS branch(query, position)
+               CROSS JOIN LATERAL (
+                   SELECT to_tsquery('pg_catalog.russian', coalesce(string_agg(quote_literal(m[1]), ' | '), '')) AS tsq
+                   FROM regexp_matches(branch.query, %(token_pattern)s, 'g') AS m
+               ) AS terms
            ), corpus AS (
                SELECT count(*) AS n, greatest(avg(search_length), 1) AS avg_len FROM chunks
                WHERE document_version_id = ANY(%(versions)s)
-           ), hits AS (
-               SELECT c.id, c.search_length, term.lexeme, cardinality(term.positions) AS tf
-               FROM chunks c CROSS JOIN terms q CROSS JOIN lexemes
-               CROSS JOIN LATERAL unnest(c.fts_ru) AS term
-               WHERE c.document_version_id = ANY(%(versions)s)
-                 AND c.fts_ru @@ q.tsq AND term.lexeme = ANY(lexemes.words)
            ), frequencies AS (
-               SELECT *, count(*) OVER (PARTITION BY lexeme) AS df FROM hits
+               SELECT q.position, c.id, c.search_length, term.lexeme, cardinality(term.positions) AS tf,
+                      count(*) OVER (PARTITION BY q.position, term.lexeme) AS df
+               FROM branches q JOIN chunks c ON c.fts_ru @@ q.tsq
+               CROSS JOIN LATERAL unnest(c.fts_ru) AS term
+               WHERE c.document_version_id = ANY(%(versions)s) AND term.lexeme = ANY(q.words)
+           ), scores AS (
+               SELECT position, id, sum(ln(1 + (n - df + 0.5) / (df + 0.5))
+                      * (tf * 2.5) / (tf + 1.5 * (0.25 + 0.75 * search_length / avg_len))) AS score
+               FROM frequencies CROSS JOIN corpus
+               GROUP BY position, id
+           ), ranks AS (
+               SELECT position, id AS chunk_id,
+                      row_number() OVER (PARTITION BY position ORDER BY score DESC, id) AS rank
+               FROM scores
            )
-           SELECT id AS chunk_id
-           FROM frequencies CROSS JOIN corpus
-           GROUP BY id
-           ORDER BY sum(ln(1 + (n - df + 0.5) / (df + 0.5))
-                        * (tf * 2.5) / (tf + 1.5 * (0.25 + 0.75 * search_length / avg_len))) DESC, id
-           LIMIT %(limit)s""",
-        {"versions": versions, "query": query, "limit": limit, "token_pattern": "[[:alnum:]]+"},
+           SELECT position, chunk_id FROM ranks
+           WHERE rank <= %(limit)s ORDER BY position, rank""",
+        {"versions": versions, "queries": list(queries), "limit": limit, "token_pattern": "[[:alnum:]]+"},
     ).fetchall()
+    rankings = [[] for _ in queries]
+    for row in rows:
+        rankings[row["position"] - 1].append({"chunk_id": row["chunk_id"]})
+    return rankings
 
 
 def vector_index_for(connection):
@@ -249,15 +261,18 @@ def vector_index_for(connection):
         raise vector_index.IndexUnavailable("Поиск по материалам курса временно недоступен.") from exc
 
 
-def candidate_rows(connection, versions, ranking):
-    ids = [row["chunk_id"] for row in ranking]
+def candidate_rows(connection, versions, rankings):
+    ids_by_rank = [[row["chunk_id"] for row in ranking] for ranking in rankings]
+    ids = list(dict.fromkeys(chunk_id for ranking in ids_by_rank for chunk_id in ranking))
+    if not ids:
+        return [[] for _ in rankings]
     rows = connection.execute(
         """SELECT c.id AS chunk_id, c.content AS fragment
            FROM chunks c WHERE c.id = ANY(%s) AND c.document_version_id = ANY(%s)""",
         (ids, versions),
     ).fetchall()
     by_id = {row["chunk_id"]: row for row in rows}
-    return [by_id[chunk_id] for chunk_id in ids if chunk_id in by_id]
+    return [[by_id[chunk_id] for chunk_id in ranking if chunk_id in by_id] for ranking in ids_by_rank]
 
 
 def expand_parents(connection, versions, ranking, limit):
@@ -289,45 +304,58 @@ def search(connection, course: str, query: str, limit: int, *, group=None, kind=
            strategy="direct", queries=(), cutoff=None, start_time=None):
     if not vector_index.enabled():
         return legacy_search(connection, course, query, limit, group=group, kind=kind)
-    versions = active_versions(connection, course, group, kind, cutoff=cutoff, start_time=start_time)
+    with RAG_LATENCY.labels("active_versions").time():
+        versions = active_versions(connection, course, group, kind, cutoff=cutoff, start_time=start_time)
     if not versions:
         return []
-    index = vector_index_for(connection)
-
-    def hybrid(text):
-        lexical = bm25(connection, versions, text, BRANCH_K)
-        try:
-            dense = [{"chunk_id": chunk_id} for chunk_id in index.search(text, versions, BRANCH_K)]
-        except Exception as exc:
-            raise vector_index.IndexUnavailable("Поиск по материалам курса временно недоступен.") from exc
-        return rrf([dense, lexical])[:CANDIDATE_K]
-
-    def rerank(text, ranking):
-        candidates = candidate_rows(connection, versions, ranking)
-        try:
-            return vector_index.rerank(text, candidates)
-        except Exception as exc:
-            raise vector_index.IndexUnavailable("Поиск по материалам курса временно недоступен.") from exc
-
+    with RAG_LATENCY.labels("index_setup").time():
+        index = vector_index_for(connection)
     try:
-        index.sync(connection, versions)
+        with RAG_LATENCY.labels("index_sync").time():
+            index.sync(connection, versions)
     except psycopg.Error:
         raise
     except Exception as exc:
         raise vector_index.IndexUnavailable("Поиск по материалам курса временно недоступен.") from exc
+
     if strategy == "decompose":
-        rankings = [rerank(text, hybrid(text)) for text in (*queries, query)]
+        texts = (*queries, query)
+    elif strategy == "rewrite":
+        texts = (query, queries[0])
+    else:
+        texts = (query,)
+    with RAG_LATENCY.labels("bm25").time():
+        lexical = bm25_batch(connection, versions, texts, BRANCH_K)
+    try:
+        dense = index.search_batch(texts, versions, BRANCH_K)
+        hybrid = [
+            rrf([[{"chunk_id": chunk_id} for chunk_id in chunk_ids], hits])[:CANDIDATE_K]
+            for chunk_ids, hits in zip(dense, lexical, strict=True)
+        ]
+    except Exception as exc:
+        raise vector_index.IndexUnavailable("Поиск по материалам курса временно недоступен.") from exc
+    if strategy == "rewrite":
+        texts = (query,)
+        hybrid = [rrf(hybrid)[:CANDIDATE_K]]
+    with RAG_LATENCY.labels("candidate_rows").time():
+        candidates = candidate_rows(connection, versions, hybrid)
+    try:
+        with RAG_LATENCY.labels("rerank").time():
+            rankings = vector_index.rerank_batch(list(zip(texts, candidates, strict=True)))
+    except Exception as exc:
+        raise vector_index.IndexUnavailable("Поиск по материалам курса временно недоступен.") from exc
+
+    if strategy == "decompose":
         merged = {}
         for hits in zip_longest(*rankings):
             for hit in hits:
                 if hit is not None:
                     merged.setdefault(hit["chunk_id"], hit)
         ranking = list(merged.values())
-    elif strategy == "rewrite":
-        ranking = rerank(query, rrf([hybrid(query), hybrid(queries[0])])[:CANDIDATE_K])
     else:
-        ranking = rerank(query, hybrid(query))
-    return expand_parents(connection, versions, ranking, limit)
+        ranking, = rankings
+    with RAG_LATENCY.labels("parent_context").time():
+        return expand_parents(connection, versions, ranking, limit)
 
 
 def get_source(connection, teacher_id: int, source_id: str):

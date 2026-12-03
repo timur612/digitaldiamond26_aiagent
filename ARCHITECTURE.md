@@ -1,60 +1,165 @@
 # Архитектура Lectra AI
 
-Lectra AI — модульный монолит. Веб-интерфейс Next.js обращается к FastAPI через серверный прокси. Запуск приложения и сборка зависимостей находятся в `app/main.py`. Здесь создаётся граф действий и поднимаются граф диалога с checkpointer и фоновые задачи экспорта и индексации.
+Lectra AI — модульный монолит с отдельным веб-интерфейсом. FastAPI объединяет графы агента, сервисы преподавателя, RAG и фоновые задачи. Точка сборки приложения — [app/main.py](app/main.py).
 
-## Модули
-
-| Путь | Ответственность |
-| --- | --- |
-| `app/agent/` | LangGraph, шлюз GigaChat, маршрутизация, prompts, состояние, планирование поиска, генерация черновиков и отзывов. В `tools/` находятся схемы, адаптеры и списки инструментов по сценариям. |
-| `app/backend/api/` | HTTP-маршруты, ошибки, загрузка файлов и передача запроса графам или сервисам. |
-| `app/backend/db/` | Фабрика PostgreSQL-подключений, SQLite для локальных проверок, общие запросы и PostgreSQL-операции с пользовательскими данными. |
-| `app/backend/services/` | Расписание, каталог материалов, доступ к источникам, история диалога, HITL, публикации, отзывы, экспорт календаря и PPTX. Схемы запросов и результатов находятся в `app/backend/schemas.py`, сессии в `app/backend/auth.py`. |
-| `app/rag/` | Извлечение структуры, очистка и чанкинг в `ingestion/`, эмбеддинги, Qdrant и ранжирование в `indexing/`, поисковые запросы и расширение родительского контекста в `retrieval.py`. |
-| `data/` | SQL-схема, оригиналы, промежуточные данные, кэши и файлы экспорта. |
-| `evaluation/` | E2E-runner, синтетические fixtures, метрики, наборы из 15 и 60 сценариев. |
-| `experiments/` | Ноутбуки, few-shot bootstrap и результаты экспериментов. |
+## Система целиком
 
 ```mermaid
-flowchart TD
-    UI[Next.js] --> API[FastAPI]
-    API --> Agent[LangGraph и GigaChat]
-    API --> Backend[Сервисы backend]
-    Agent --> Tools[Инструменты агента]
-    Agent --> Backend
-    Tools --> Backend
-    Backend --> RAG[Обработка и поиск RAG]
-    Backend --> DB[(PostgreSQL / SQLite)]
-    RAG --> DB
-    RAG --> Qdrant[(Qdrant)]
+flowchart TB
+    accTitle: Сервисы Lectra AI в Docker Compose
+    accDescr: Браузер работает с API через Next.js. FastAPI объединяет агента, прикладные сервисы, RAG и фоновые задачи. Grafana показывает метрики из Prometheus и трассировки из Tempo.
+
+    Teacher(["Преподаватель"]) --> UI["Next.js<br/>Интерфейс и серверный прокси"]
+
+    subgraph Backend["Python-контейнер"]
+        direction TB
+        API["FastAPI<br/>Маршруты и аутентификация"]
+        Agent["LangGraph<br/>Диалог и отдельные действия"]
+        Services["Сервисы преподавателя<br/>Расписание · материалы · подтверждение"]
+        RAG["RAG<br/>Импорт · индексация · поиск"]
+        Workers["Фоновые задачи<br/>Индексация · экспорт PPTX"]
+
+        API --> Agent & Services
+        Agent --> Services
+        Services --> RAG
+        Workers --> RAG
+    end
+
+    UI -->|"HTTP / SSE"| API
+    Agent -->|"Запросы к моделям"| LLM["Шлюз GigaChat"]
+
+    subgraph Storage["Хранилища"]
+        PG[("PostgreSQL<br/>Данные и состояние диалогов")]
+        QD[("Qdrant<br/>Векторный индекс")]
+        Files[("Тома Docker<br/>Оригиналы и файлы экспорта")]
+    end
+
+    Agent -.->|"Контрольные точки диалога"| PG
+    Services --> PG
+    RAG --> PG & QD & Files
+    Workers --> Files
+
+    subgraph Observability["Наблюдаемость"]
+        Prom["Prometheus"]
+        Tempo["Tempo"]
+        Grafana["Grafana"]
+        Grafana --> Prom & Tempo
+    end
+
+    Prom -.->|"Опрашивает /metrics"| API
+    API -.->|"Трассировки OpenTelemetry"| Tempo
+
+    classDef entry fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef compute fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef storage fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef metrics fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+    class Teacher,UI,API entry
+    class Agent,Services,RAG,Workers,LLM compute
+    class PG,QD,Files storage
+    class Prom,Tempo,Grafana metrics
 ```
 
-API передаёт аутентифицированного преподавателя в графы и сервисы. Инструменты подготавливают типизированные запросы и используют те же сервисы расписания и источников. Планировщик принадлежит агенту. Сервис доступа применяет ACL и передаёт готовый поисковый запрос в RAG. Модули бизнес-логики работают со схемами данных и БД. Связь с графами и моделью проходит через API и сценарии агента.
+Серверный прокси Next.js хранит токен сессии в cookie и передаёт его в FastAPI. API проверяет преподавателя, а сервисы проверяют права на выбранные дисциплину и группу. Фоновые задачи работают в процессе FastAPI. [Прокси Next.js](frontend/app/api/lectra/%5B...path%5D/route.ts) · [Маршруты API](app/backend/api/http.py)
 
-## PostgreSQL и SQLite
+## Агент
 
-Фабрика в `app/backend/db/connection.py` используется API, CLI и PostgreSQL-checkpointer. API сохраняет адаптацию позиционных и именованных параметров общих SQL-запросов. Чтение выполняется в транзакции `REPEATABLE READ READ ONLY`, запись использует настройки PostgreSQL по умолчанию. CLI открывает autocommit-соединение и задаёт границы транзакций у отдельных операций. Checkpointer использует отдельное autocommit-соединение с исходными настройками подготовки выражений. Инициализация применяет `data/schema.sql`, затем выполняет setup LangGraph под той же advisory-блокировкой.
+```mermaid
+flowchart TB
+    accTitle: Два входа в агент LangGraph
+    accDescr: Диалог выбирает сценарий по намерению и при необходимости вызывает инструменты. Запрос с явным действием идёт по короткому графу. Черновики и отзывы возвращаются на подтверждение преподавателю.
 
-SQLite выбирается через `LECTRA_DB_PATH`. Предварительные тесты и оценочный runner используют временные файлы SQLite. Поиск и открытие источника в PostgreSQL переключаются на роль `lectra_rag_reader` и устанавливают область преподавателя внутри транзакции.
+    subgraph Conversation["Диалог · POST /conversations/…/turns"]
+        direction TB
+        Message["Реплика и контекст диалога"] --> Router["GigaChat<br/>Классификация намерения"]
+        Router -->|"Свободный диалог"| Model["GigaChat<br/>Ответ или вызов инструментов"]
+        Router -->|"Готовый план или ответ"| Execute["Выполнение плана<br/>или готовый ответ"]
+        Model --> Validate{"Вызовы и цитаты<br/>прошли проверку?"}
+        Validate -->|"Корректный вызов"| Tools["Инструменты сценария"]
+        Tools --> Context["Обновление контекста"]
+        Context -->|"Нужен следующий шаг"| Model
+        Context -->|"Запрос на черновик готов"| Finalize["Сборка результата"]
+        Validate -->|"Корректный ответ"| Finalize
+        Validate -->|"Ошибка"| Retry{"Осталась попытка<br/>исправления?"}
+        Retry -->|"Да, одна"| Model
+        Retry -->|"Нет"| Finalize
+        Execute --> Reply["Ответ · уточнение · результат"]
+        Finalize --> Reply
+    end
 
-## HTTP и подтверждение действий
+    subgraph Actions["Отдельное действие · POST /agent"]
+        direction TB
+        Request["Типизированный запрос"] --> Access["Проверка прав"]
+        Access --> Dispatch["Расписание · поиск<br/>черновик · проверка работы"]
+    end
 
-Текущий диалог запускается через `POST /conversations` и `POST /conversations/{thread_id}/turns`. Отдельные действия выполняются через `POST /agent`. FastAPI публикует действующий контракт в `/openapi.json` и `/docs`.
+    Tools --> Services["Прикладные сервисы и RAG"]
+    Dispatch --> Services
+    Execute & Finalize & Dispatch -->|"Черновик или отзыв"| Preview["Сохранённый предпросмотр"]
+    Preview --> Review{"Решение преподавателя"}
+    Review -->|"Подтвердить"| Publish["Публикация или сохранение оценки"]
+    Review -->|"Отменить"| Cancel["Закрытие предпросмотра"]
+    Reply -.-> Checkpoint[("PostgreSQL<br/>Состояние по thread_id")]
+    Checkpoint -.-> Message
 
-Для генерации и оценки агент сохраняет предпросмотр. Сервис подтверждения заново проверяет права и состояние предпросмотра в транзакции. Редактирование закрывает предыдущий предпросмотр и создаёт новую версию. Повторное подтверждение возвращает уже сохранённый результат. Экспорт презентации выполняет фоновый worker из сохранённой версии черновика.
+    classDef entry fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef compute fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef decision fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+    classDef result fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class Message,Request,Reply entry
+    class Router,Model,Tools,Context,Execute,Finalize,Access,Dispatch,Services compute
+    class Validate,Retry,Review decision
+    class Checkpoint,Preview,Publish,Cancel result
+```
 
-Для презентаций GigaChat получает семантические поля каталога макетов и фрагменты RAG. Pydantic проверяет `SlidePlan` по `layout_id`, а агент сверяет `evidence_ids` с переданными источниками. План хранится внутри версии черновика. API предпросмотра использует слайды с полями `title` и `body`. Рендерер в `app/backend/services/presentations/` задаёт геометрию, подбирает переносы и кегль и создаёт PPTX с переходами к источникам. Черновики с текстовыми слайдами экспортируются тем же worker.
+Диалог делегирует типизированные запросы графу действий. Свободный диалог ограничен четырьмя раундами инструментов и пятью вызовами за раунд. При повторной ошибке валидации граф возвращает проверенные данные или уточнение. Для обоих входов API может вернуть JSON или поток SSE с событиями `search`, `preview` и итоговым `result` либо `error`. [Граф диалога](app/agent/conversation.py) · [Граф действий](app/agent/actions.py) · [Поток событий](app/backend/api/agent_stream.py)
 
-Удаление материала из пары доступно автору с действующим доступом к её группе. Сервис закрывает предпросмотры и скрывает версии материала. Опубликованный документ архивируется для поиска. Записи публикаций, версий, оценок и индекса сохраняются.
+Подтверждение — отдельный запрос к API. Сервис повторно проверяет права и состояние предпросмотра в транзакции. Повторное подтверждение возвращает уже сохранённый результат. [Сервис предпросмотров](app/backend/services/approvals.py)
 
-## Импорт и поиск
+## RAG
 
-`python -m app.rag.cli` объединяет команды `init-db`, `ingest`, `watch`, `index`, `courses` и `search`. При веб-загрузке и файловом импорте используются общие парсеры, версии документов и связи фрагментов. Корневые каталоги `data/raw` и `data/storage` сохраняют свои пути.
+```mermaid
+flowchart TB
+    accTitle: Индексация и гибридный поиск по материалам
+    accDescr: Импорт сохраняет версии, фрагменты и векторы. При поиске права и дата определяют доступные версии для BM25 и Qdrant. RRF объединяет кандидатов, BGE переранжирует их, а ответ содержит цитаты и родительский контекст.
 
-Каталог разделяет общие файлы дисциплины и файлы конкретной группы. Для чтения общего материала достаточно доступа к одной группе дисциплины, а для загрузки общего файла проверяются права на все группы дисциплины. Скачивание оригинала проверяет доступ к тому же каталогу.
+    subgraph Ingest["Подготовка индекса"]
+        direction TB
+        Input["Веб-загрузка или файловый импорт"] --> Parse["Извлечение структуры<br/>Текст · таблицы · списки"]
+        Input --> Originals[("Архив оригиналов")]
+        Parse --> Chunks["Родительские блоки и дочерние фрагменты<br/>Разделы · страницы · слайды"]
+        Chunks --> PG[("PostgreSQL<br/>Версии · текст · связи фрагментов")]
+        PG --> Embed["Giga Embeddings<br/>Векторы фрагментов"]
+        Embed --> QD[("Qdrant<br/>Векторы и ID версий")]
+    end
 
-При включённом Qdrant поиск объединяет dense Giga Embeddings и BM25 через RRF. BGE ранжирует кандидатов, после чего RAG добавляет родительский контекст. Ссылка `citation_id` указывает на дочерний фрагмент конкретной версии. При поиске по пройденным темам обе ветки учитывают дату занятия. Без Qdrant доступен прежний профиль PostgreSQL.
+    subgraph Retrieve["Гибридный поиск"]
+        direction TB
+        Query["Запрос и контекст занятия"] --> Plan["Планировщик GigaChat<br/>Прямой поиск · переформулировка · подзапросы"]
+        Plan --> Filter["Доступные активные версии<br/>Курс · группа · тип · граница по дате"]
+        Filter --> BM25["BM25<br/>Поиск по словам в PostgreSQL"]
+        Filter --> Dense["Giga Embeddings + Qdrant<br/>Поиск по смыслу"]
+        BM25 & Dense --> Fusion["RRF<br/>Объединение выдач"]
+        Fusion --> BGE["BGE<br/>Переранжирование кандидатов"]
+        BGE --> Parent["Добавление родительского контекста"]
+        Parent --> Evidence["Фрагмент и citation_id<br/>Версия · раздел · страница или слайд"]
+    end
 
-FastAPI загружает модели настроенного профиля PostgreSQL в lifespan до запуска воркеров и приёма запросов. Поиск и индексация используют те же экземпляры моделей из кэша процесса. SQLite использует хешированные признаки.
+    PG -.-> BM25
+    PG -.-> Parent
+    QD -.-> Dense
 
-Команды запуска и настройки приведены в [README.md](README.md). Карта переносов и результаты проверок собраны в [отчёте о рефакторинге](docs/refactor/report.md).
+    classDef entry fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef indexing fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+    classDef search fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class Input,Query entry
+    class Parse,Chunks,Embed,Originals,PG,QD indexing
+    class Plan,Filter,BM25,Dense,Fusion,BGE,Parent search
+    class Evidence output
+```
+
+Планировщик агента составляет подзапросы и определяет, нужно ли ограничить поиск пройденными темами. PostgreSQL применяет RLS с ролью `lectra_rag_reader`. Обе ветки получают один набор доступных версий. Подзапросы выполняются пакетно в BM25 и Qdrant, затем BGE оценивает пары «запрос — фрагмент». [Планировщик](app/agent/query_planner.py) · [Сервис доступа](app/backend/services/retrieval.py) · [Гибридный поиск](app/rag/retrieval.py)
+
+Ссылка `citation_id` ведёт к дочернему фрагменту конкретной версии. При открытии источника API заново проверяет права и статус материала. Qdrant синхронизируется при загрузке, фоновым обработчиком, командой `index` или при поиске по версии, которой ещё нет в индексе. [Импорт](app/rag/ingestion/pipeline.py) · [Обработчик индексации](app/backend/services/material_index.py)
+
+[Запуск через Docker Compose](README.md#запуск-через-docker-compose)

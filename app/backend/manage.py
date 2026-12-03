@@ -32,25 +32,36 @@ def create_teacher(db: Database, username: str):
 
 
 def load_demo(db: Database, username: str):
+    courses = (("demo-db", "Базы данных"), ("demo-da", "Анализ данных"))
+    groups = (("demo-is21", "ИС-21"), ("demo-pi22", "ПИ-22"))
+    today = lesson_time().date().isoformat()
+    lessons = (
+        ("demo-join", "demo-db", "demo-is21", today, "09:00", "10:30", "SQL JOIN", "практика", "А-305"),
+        ("demo-pivot", "demo-da", "demo-pi22", today, "11:00", "12:30", "Сводные таблицы", "практика", "Б-204"),
+    )
     with db.connect(write=True) as connection:
         teacher = connection.execute("SELECT id FROM teachers WHERE username = ?", (username,)).fetchone()
         if teacher is None:
             raise SystemExit("Сначала создайте преподавателя")
-        connection.execute("INSERT INTO courses VALUES ('demo-db', 'Базы данных') ON CONFLICT DO NOTHING")
-        if db.dsn:
-            postgres.grant_course(connection, teacher["id"], "demo-db", "demo-is21", "ИС-21")
-        else:
-            connection.execute("INSERT OR IGNORE INTO study_groups VALUES ('demo-is21', 'ИС-21')")
+        if not db.dsn:
+            for group in groups:
+                connection.execute("INSERT INTO study_groups VALUES (?, ?) ON CONFLICT DO NOTHING", group)
+        for course_id, course_name in courses:
+            connection.execute("INSERT INTO courses VALUES (?, ?) ON CONFLICT DO NOTHING", (course_id, course_name))
+            for group_id, group_name in groups:
+                if db.dsn:
+                    postgres.grant_course(connection, teacher["id"], course_id, group_id, group_name)
+                else:
+                    connection.execute(
+                        "INSERT INTO teaching_access VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                        (teacher["id"], course_id, group_id),
+                    )
+        for lesson in lessons:
             connection.execute(
-                "INSERT OR IGNORE INTO teaching_access VALUES (?, 'demo-db', 'demo-is21')", (teacher["id"],)
+                """INSERT INTO lessons VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET day = excluded.day""",
+                lesson,
             )
-        today = lesson_time().date().isoformat()
-        connection.execute(
-            """INSERT INTO lessons
-               VALUES ('demo-join', 'demo-db', 'demo-is21', ?, '09:00', '10:30', 'SQL JOIN', 'практика', 'А-305')
-               ON CONFLICT(id) DO UPDATE SET day = excluded.day""",
-            (today,),
-        )
         if connection.execute("SELECT 1 FROM documents WHERE id = 'demo-sql'").fetchone() is None:
             index_document(
                 connection, document_id="demo-sql", course_id="demo-db", group_id="demo-is21",

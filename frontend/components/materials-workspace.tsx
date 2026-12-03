@@ -1,10 +1,11 @@
 "use client";
 
-import { BookOpen, CheckCircle2, Download, FileText, LoaderCircle, Upload, UsersRound } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
-import { api, errorText, type Material, type MaterialMetadata } from "@/lib/api";
+import { BookOpen, CheckCircle2, Download, FileText, LoaderCircle, Trash2, Upload, UsersRound } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, ApiError, errorText, type Material, type MaterialMetadata } from "@/lib/api";
 import { formatDay } from "@/lib/dates";
 import type { Course, Teacher } from "@/lib/types";
+import { downloadBlob } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Dialog, ErrorState, IconBox, Select, Skeleton } from "./shared";
@@ -30,12 +31,40 @@ const processingStatus = {
   no_text: "Файл сохранён · Текст не найден",
 };
 
+interface UploadOptions {
+  shared: boolean;
+  limit: number;
+  defaults?: Material["manifest"];
+}
+
+type Upload =
+  | { status: "pending"; title: string }
+  | { status: "error"; title: string; message: string }
+  | { status: "saved"; courseId: string; material: Material };
+
 export function MaterialsWorkspace({ teacher }: { teacher: Teacher }) {
   const [selectedCourse, setCourse] = useState(teacher.teaching[0]?.course_id ?? "");
   const [selectedGroup, setGroup] = useState("");
+  const [form, setForm] = useState<(UploadOptions & { scope: Course })>();
+  const [upload, setUpload] = useState<Upload>();
   const courses = new Map(teacher.teaching.map(pair => [pair.course_id, pair.course]));
   const groups = teacher.teaching.filter(pair => pair.course_id === selectedCourse);
   const scope = groups.find(pair => pair.group_id === selectedGroup) ?? groups[0];
+  const uploading = upload?.status === "pending";
+  const saved = upload?.status === "saved" && upload.courseId === scope?.course_id
+    && (upload.material.group_id === null || upload.material.group_id === scope?.group_id) ? upload.material : undefined;
+
+  async function uploadFile(file: File, metadata: MaterialMetadata) {
+    if (uploading) return;
+    setUpload({ status: "pending", title: metadata.title });
+    try {
+      const material = await api.uploadMaterial(file, metadata);
+      setUpload({ status: "saved", courseId: metadata.course_id, material });
+      setForm(undefined);
+    } catch (reason) {
+      setUpload({ status: "error", title: metadata.title, message: errorText(reason) });
+    }
+  }
 
   return <div className="page-content materials-workspace">
     <header className="page-heading"><h1>Материалы</h1></header>
@@ -51,62 +80,85 @@ export function MaterialsWorkspace({ teacher }: { teacher: Teacher }) {
           {groups.map(pair => <option key={pair.group_id} value={pair.group_id}>{pair.study_group}</option>)}
         </Select></label>
       </section>
-      <MaterialCatalog key={JSON.stringify([scope.course_id, scope.group_id])} scope={scope} />
+      {!form && upload?.status === "pending" && <p className="agent-progress-status" role="status">
+        <LoaderCircle size={17} className="spin" aria-hidden />«{upload.title}» загружается и обрабатывается…
+      </p>}
+      {!form && upload?.status === "error" && <ErrorState message={`Не удалось загрузить «${upload.title}». ${upload.message}`} />}
+      {upload?.status === "saved" && !saved && <p className="materials-success" role="status">
+        <CheckCircle2 size={18} aria-hidden />«{upload.material.title}» добавлен в каталог.
+      </p>}
+      <MaterialCatalog key={JSON.stringify([scope.course_id, scope.group_id])} scope={scope} saved={saved} uploading={uploading}
+        openUpload={options => { setUpload(undefined); setForm({ ...options, scope }); }}
+        onRemoved={id => setUpload(current => current?.status === "saved" && current.material.id === id ? undefined : current)} />
     </>}
+    {form && <MaterialForm {...form} pending={uploading} uploadError={upload?.status === "error" ? upload.message : undefined}
+      close={() => setForm(undefined)} onSubmitFile={uploadFile} />}
   </div>;
 }
 
-function MaterialCatalog({ scope }: { scope: Course }) {
+function MaterialCatalog({ scope, saved, uploading, openUpload, onRemoved }: {
+  scope: Course;
+  saved?: Material;
+  uploading: boolean;
+  openUpload: (options: UploadOptions) => void;
+  onRemoved: (id: string) => void;
+}) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.materials>>>();
   const [error, setError] = useState<string>();
   const [revision, retry] = useState(0);
-  const [uploadTo, setUploadTo] = useState<"shared" | "group">();
-  const [saved, setSaved] = useState<Material>();
-  const [exporting, setExporting] = useState<{ id: string; calendar: boolean }>();
+  const [exporting, setExporting] = useState<{ id: string; format: "original" | "calendar" }>();
   const [exportError, setExportError] = useState<string>();
+  const [removeTarget, setRemoveTarget] = useState<Material>();
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState("");
+  const listing = useRef<AbortController | null>(null);
   const { course_id, group_id } = scope;
-  const pending = data?.materials.some(item => item.index_status === "pending") ?? false;
 
   useEffect(() => {
     const controller = new AbortController();
-    api.materials({ course_id, group_id }, controller.signal).then(
-      result => { if (!controller.signal.aborted) setData(result); },
-      reason => { if (!controller.signal.aborted) setError(errorText(reason)); },
-    );
-    return () => controller.abort();
-  }, [course_id, group_id, revision]);
+    listing.current = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const result = await api.materials({ course_id, group_id }, controller.signal);
+        if (controller.signal.aborted) return;
+        setData(result);
+        setError(undefined);
+        if (result.materials.some(item => item.index_status === "pending")) timer = setTimeout(load, 4000);
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(errorText(reason));
+      }
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [course_id, group_id, revision, saved]);
 
-  useEffect(() => {
-    if (!pending) return;
-    const controller = new AbortController();
-    const timer = setInterval(() => {
-      api.materials({ course_id, group_id }, controller.signal).then(result => {
-        if (!controller.signal.aborted) setData(result);
-      }).catch(() => {});
-    }, 4000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [course_id, group_id, pending]);
-
-  function onUploaded(material: Material) {
-    setData(current => current && {
-      ...current, materials: [material, ...current.materials.filter(item => item.id !== material.id)],
-    });
-    setSaved(material);
-    setUploadTo(undefined);
+  async function remove() {
+    if (!removeTarget || removing) return;
+    setRemoving(true);
+    setRemoveError("");
+    try {
+      try { await api.removeMaterial(scope, removeTarget.id); }
+      catch (reason) { if (!(reason instanceof ApiError && reason.status === 404)) throw reason; }
+      listing.current?.abort();
+      setData(current => current && { ...current, materials: current.materials.filter(item => item.id !== removeTarget.id) });
+      onRemoved(removeTarget.id);
+      setRemoveTarget(undefined);
+      retry(value => value + 1);
+    } catch (reason) {
+      setRemoveError(errorText(reason));
+    } finally {
+      setRemoving(false);
+    }
   }
 
-  async function download(material: Material, calendar = false) {
+  async function download(material: Material, format: "original" | "calendar" = "original") {
     setExportError(undefined);
-    setExporting({ id: material.id, calendar });
+    setExporting({ id: material.id, format });
     try {
-      const file = await (calendar ? api.calendarPlan(scope, material.id) : api.materialFile(scope, material.id));
-      const url = URL.createObjectURL(file);
-      const link = document.createElement("a");
-      link.href = url;
+      const file = await (format === "calendar" ? api.calendarPlan(scope, material.id) : api.materialFile(scope, material.id));
       const name = material.filename?.split(/[\\/]/).pop() || `${material.title}.${material.format}`;
-      link.download = calendar ? `${name.replace(/\.xlsx$/i, "")}.ics` : name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlob(file, format === "calendar" ? `${name.replace(/\.xlsx$/i, "")}.ics` : name);
     } catch (reason) {
       setExportError(errorText(reason));
     } finally {
@@ -114,7 +166,7 @@ function MaterialCatalog({ scope }: { scope: Course }) {
     }
   }
 
-  const currentSaved = data?.materials.find(item => item.id === saved?.id) ?? saved;
+  const currentSaved = saved && (data?.materials.find(item => item.id === saved.id && item.version >= saved.version) ?? saved);
   const sections = [
     { id: "shared", title: "Общие материалы", subtitle: "Для всех групп дисциплины", icon: BookOpen },
     { id: "group", title: `Материалы группы ${scope.study_group}`, subtitle: "", icon: UsersRound },
@@ -133,8 +185,10 @@ function MaterialCatalog({ scope }: { scope: Course }) {
         <header className="materials-section-heading">
           <IconBox tone={shared ? "indigo" : "teal"}><Icon size={19} /></IconBox>
           <div><h2 id={`materials-${id}`}>{title}</h2>{subtitle && <p className="muted">{subtitle}</p>}</div>
-          <Button variant={shared ? "outline" : "default"} size="sm"
-            onClick={() => { setUploadTo(id); setSaved(undefined); }}>
+          <Button variant={shared ? "outline" : "default"} size="sm" disabled={uploading}
+            onClick={() => openUpload({
+              shared, limit: data.max_file_mb, defaults: data.materials.find(item => item.manifest.education_level)?.manifest,
+            })}>
             <Upload size={16} />{shared ? "Загрузить общий файл" : "Загрузить в группу"}
           </Button>
         </header>
@@ -159,39 +213,48 @@ function MaterialCatalog({ scope }: { scope: Course }) {
             <span className="material-format">{item.format.toUpperCase()}</span>
             <div className="material-row-actions">
               {item.manifest.type === "calendar_plan" && item.format === "xlsx" && <Button variant="outline" size="sm"
-                disabled={Boolean(exporting)} onClick={() => void download(item, true)}>
-                {exporting?.id === item.id && exporting.calendar ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать .ics
+                disabled={Boolean(exporting)} onClick={() => void download(item, "calendar")}>
+                {exporting?.id === item.id && exporting.format === "calendar" ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать .ics
               </Button>}
               <Button variant="outline" size="sm" disabled={Boolean(exporting)} onClick={() => void download(item)}>
-                {exporting?.id === item.id && !exporting.calendar ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать оригинал
+                {exporting?.id === item.id && exporting.format === "original" ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}Скачать оригинал
               </Button>
+              <Button variant="ghost" size="icon" className="delete-material" title="Удалить материал"
+                aria-label={`Удалить материал «${item.title}»`} onClick={() => { setRemoveTarget(item); setRemoveError(""); }}><Trash2 size={17} /></Button>
             </div>
           </li>)}
         </ul> : <p className="materials-section-empty muted">{shared ? "Общих материалов пока нет." : "У этой группы пока нет материалов."}</p>}
       </section>;
     })}
-    {uploadTo && data && <MaterialForm scope={scope} shared={uploadTo === "shared"} limit={data.max_file_mb}
-      defaults={data.materials.find(item => item.manifest.education_level)?.manifest}
-      close={() => setUploadTo(undefined)} onUploaded={onUploaded} />}
+    {removeTarget && <Dialog title="Удалить материал?" onClose={() => { if (!removing) setRemoveTarget(undefined); }}>
+      <div className="delete-material-dialog">
+        <p>«{removeTarget.title}» исчезнет из каталога и поиска{removeTarget.group_id === null ? " всех групп дисциплины" : " группы"}.</p>
+        {removeError && <ErrorState message={removeError} />}
+        <div className="material-actions">
+          <Button variant="outline" disabled={removing} onClick={() => setRemoveTarget(undefined)}>Отмена</Button>
+          <Button className="delete-material-confirm" disabled={removing} onClick={() => void remove()}>
+            {removing ? <LoaderCircle size={16} className="spin" /> : <Trash2 size={16} />}Удалить
+          </Button>
+        </div>
+      </div>
+    </Dialog>}
   </>;
 }
 
-function MaterialForm({ scope, shared, limit, defaults, close, onUploaded }: {
+function MaterialForm({ scope, shared, limit, defaults, pending, uploadError, close, onSubmitFile }: UploadOptions & {
   scope: Course;
-  shared: boolean;
-  limit: number;
-  defaults?: Material["manifest"];
+  pending: boolean;
+  uploadError?: string;
   close: () => void;
-  onUploaded: (material: Material) => void;
+  onSubmitFile: (file: File, metadata: MaterialMetadata) => void;
 }) {
   const [id] = useState(() => crypto.randomUUID());
   const [file, setFile] = useState<File>();
   const [title, setTitle] = useState("");
   const [type, setType] = useState("");
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!file || pending) return;
     setError(undefined);
@@ -225,19 +288,14 @@ function MaterialForm({ scope, shared, limit, defaults, close, onUploaded }: {
       setError("Укажите название материала.");
       return;
     }
-    setPending(true);
-    try {
-      onUploaded(await api.uploadMaterial(file, metadata));
-    } catch (reason) {
-      setError(errorText(reason));
-      setPending(false);
-    }
+    onSubmitFile(file, metadata);
   }
 
-  return <Dialog title={shared ? "Загрузить общий материал" : "Загрузить материал для группы"} onClose={() => { if (!pending) close(); }}>
+  const message = error ?? uploadError;
+  return <Dialog title={shared ? "Загрузить общий материал" : "Загрузить материал для группы"} onClose={close}>
     <form className="material-form" onSubmit={submit}>
       <p className="muted">{scope.course} · {shared ? "Все группы" : scope.study_group}</p>
-      <fieldset disabled={pending}>
+      <fieldset disabled={pending} hidden={pending}>
         <label className="material-file">Файл<input type="file" accept={fileTypes} required onChange={event => {
           const next = event.target.files?.[0];
           setFile(next);
@@ -296,13 +354,14 @@ function MaterialForm({ scope, shared, limit, defaults, close, onUploaded }: {
           </div>
         </details>
       </fieldset>
-      {error && <ErrorState message={error} />}
+      {pending ? <p className="agent-progress-status" role="status"><LoaderCircle size={17} className="spin" aria-hidden />
+        Окно можно закрыть. Загрузка и обработка файла продолжатся.
+      </p> : message && <ErrorState message={message} />}
       <div className="material-actions">
-        <Button type="button" variant="outline" onClick={close} disabled={pending}>Отмена</Button>
-        <Button type="submit" disabled={pending}>
-          {pending ? <LoaderCircle size={17} className="spin" /> : <Upload size={17} />}
-          {pending ? "Обрабатываем файл…" : "Загрузить"}
-        </Button>
+        {pending ? <Button onClick={close} autoFocus>Закрыть окно</Button> : <>
+          <Button variant="outline" onClick={close}>Отмена</Button>
+          <Button type="submit"><Upload size={17} />Загрузить</Button>
+        </>}
       </div>
     </form>
   </Dialog>;

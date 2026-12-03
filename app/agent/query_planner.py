@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints
 
 from app.backend.schemas import Input
+from app.observability import RAG_LATENCY
 from .gateway import LLM, ModelError
 
 LOG = logging.getLogger(__name__)
@@ -70,12 +71,13 @@ def make_plan(query, *, instructions="", lesson=None, draft_title=None, model: C
     fallback = QueryPlan(strategy="direct", queries=[], restrict_to_covered=needs_cutoff(instructions or query))
     data = {"query": query, "request": instructions or query, "lesson": lesson, "draft_title": draft_title}
     try:
-        planner_model = os.getenv("LECTRA_RAG_PLANNER_MODEL")
-        planner = LLM(model_name=planner_model) if planner_model else model()
-        plan = planner.generate_structured(
-            QueryPlan, PROMPT, json.dumps(data, ensure_ascii=False),
-            local_example=EXAMPLE, local_format="Верни JSON с полями strategy, queries и restrict_to_covered.",
-        )
+        with RAG_LATENCY.labels("planner").time():
+            planner_model = os.getenv("LECTRA_RAG_PLANNER_MODEL")
+            planner = LLM(model_name=planner_model) if planner_model else model()
+            plan = planner.generate_structured(
+                QueryPlan, PROMPT, json.dumps(data, ensure_ascii=False),
+                local_example=EXAMPLE, local_format="Верни JSON с полями strategy, queries и restrict_to_covered.",
+            )
     except ModelError as exc:
         LOG.warning("Query planner fallback: %s", type(exc).__name__)
         return fallback

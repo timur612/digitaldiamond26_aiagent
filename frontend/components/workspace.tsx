@@ -8,7 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, errorText } from "@/lib/api";
-import { anchorDay, shiftDay } from "@/lib/dates";
+import { anchorDay, DEMO_CLOCK, shiftDay } from "@/lib/dates";
 import { lessonActions, lessonUrl } from "@/lib/lesson-navigation";
 import type { Action, Lesson, Teacher } from "@/lib/types";
 import { useLessons } from "@/lib/use-lessons";
@@ -56,7 +56,8 @@ export function Workspace() {
   const [settings, setSettings] = useState(false);
   const [dark, setDark] = useState(false);
   const consume = useCallback(() => setLaunch(null), []);
-  const today = anchorDay(teacher?.demo ?? true, teacher?.now);
+  const now = teacher?.now ?? (teacher?.demo === false ? new Date().toISOString() : DEMO_CLOCK);
+  const today = anchorDay(now);
   const overview = useLessons(today, shiftDay(today, 14), Boolean(teacher));
 
   useEffect(() => { setDark(document.documentElement.dataset.theme === "dark"); }, []);
@@ -147,7 +148,7 @@ export function Workspace() {
       <main className={cn("workspace-content", path === "/assistant" && teacher && "chat-route")}>
         {!teacher && authStatus === "ready" && <Login authError={authError} retry={retryAuth} onLogin={profile => { setAuthError(null); setTeacher(profile); }} />}
         {(teacher || authStatus === "loading") && <>
-          {path === "/" && <Overview {...overview} today={today} launch={openAssistant} />}
+          {path === "/" && <Overview {...overview} today={today} now={now} launch={openAssistant} />}
           {path === "/schedule" && <Suspense fallback={<Skeleton className="page-skeleton" />}><Schedule today={today} teacher={teacher} launch={openAssistant} onChange={overview.retry} /></Suspense>}
           {path === "/courses" && teacher && <Suspense fallback={<Skeleton className="page-skeleton" />}><CoursesWorkspace teacher={teacher} /></Suspense>}
           {path === "/materials" && (teacher ? <MaterialsWorkspace key={teacher.username} teacher={teacher} /> : <Skeleton className="page-skeleton" />)}

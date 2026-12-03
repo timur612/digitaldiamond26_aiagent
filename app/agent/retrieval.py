@@ -5,9 +5,11 @@ from app.backend.services.schedule import get_lesson
 from app.rag.indexing.vector_index import enabled as hybrid_enabled
 
 from .gateway import LLM
+from .progress import report_search
 from .query_planner import make_plan, needs_cutoff
 
 
+@report_search()
 def retrieval(
     db: Database, teacher_id: int, request: Retrieval, *, include_rubric: bool = False,
     model=LLM, instructions="", lesson=None, draft_title=None,

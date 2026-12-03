@@ -2,11 +2,12 @@ import json
 from collections.abc import Callable
 from typing import Annotated
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, ValidationError
 
 from app.backend.db.database import Database
 from app.backend.schemas import Input, Review
 from app.backend.services.reviews import review_assignment
+from app.observability import record_error, record_retry
 
 from .gateway import LLM, ModelOutputError
 
@@ -28,6 +29,23 @@ SCORES_EXAMPLE = Scores(criteria=[
     Criterion(number=1, points=2, feedback="В работе приведён один из двух требуемых примеров."),
     Criterion(number=2, points=0, feedback="Сравнение отсутствует."),
 ])
+
+
+def feedback_preview(partial: dict, criteria: dict):
+    rows = partial.get("criteria")
+    if not isinstance(rows, list):
+        return ""
+    sections = {}
+    for row in rows[:len(criteria)]:
+        try:
+            score = Criterion.model_validate(row)
+        except ValidationError:
+            continue
+        if score.number in criteria:
+            name, maximum = criteria[score.number]
+            if score.points <= maximum:
+                sections.setdefault(score.number, f"### {name}\n\n{score.feedback}")
+    return "\n\n".join(sections.values())
 
 
 def prepare_review(db: Database, teacher_id: int, request: Review, model: Callable[[], LLM]):
@@ -55,10 +73,16 @@ def prepare_review(db: Database, teacher_id: int, request: Review, model: Callab
     )
     llm = model()
     for attempt in range(1 if llm.native_schema else 2):
+        if attempt:
+            record_retry("review_output")
         prompt = instructions if attempt == 0 else instructions + " Укажи все номера критериев по одному разу и проверь баллы."
         try:
-            result = llm.generate_structured(Scores, prompt, data, local_example=SCORES_EXAMPLE)
+            result = llm.generate_structured(
+                Scores, prompt, data, local_example=SCORES_EXAMPLE,
+                preview=lambda partial: feedback_preview(partial, criteria),
+            )
         except ModelOutputError:
+            record_error("review_output")
             continue
         scores = {item.number: item for item in result.criteria}
         if (
@@ -81,4 +105,5 @@ def prepare_review(db: Database, teacher_id: int, request: Review, model: Callab
                 "max_points": sum(rubric.values()),
                 **({"_rubric_version_id": rubric_version} if rubric_version else {}),
             }
+        record_error("review_output")
     raise ModelOutputError("Модель не вернула оценку в формате шкалы")

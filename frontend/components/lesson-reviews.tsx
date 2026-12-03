@@ -4,11 +4,11 @@ import { ClipboardCheck, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api, errorText, type Approval, type LessonAssignment } from "@/lib/api";
-import { toArtifact } from "@/lib/assistant";
+import { initialProgress, toArtifact, updateProgress, type AgentProgress } from "@/lib/assistant";
 import { isTextAttachment, textAttachmentAccept } from "@/lib/attachments";
 import type { Lesson } from "@/lib/types";
 import { cn, scopeOf } from "@/lib/utils";
-import { ArtifactCard } from "./agent-results";
+import { AgentProgressView, ArtifactCard } from "./agent-results";
 import { ErrorState, Select, Skeleton } from "./shared";
 
 export function LessonReviews({ lesson, requested }: { lesson: Lesson; requested: string | null }) {
@@ -17,7 +17,8 @@ export function LessonReviews({ lesson, requested }: { lesson: Lesson; requested
   const [assignmentId, setAssignmentId] = useState("");
   const [file, setFile] = useState<{ name: string; body: string; reference: string }>();
   const [selected, setSelected] = useState(requested);
-  const [pending, setPending] = useState(false);
+  const [progress, setProgress] = useState<AgentProgress | null>(null);
+  const pending = progress !== null;
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const readVersion = useRef(0);
@@ -61,17 +62,19 @@ export function LessonReviews({ lesson, requested }: { lesson: Lesson; requested
     const controller = new AbortController();
     reviewRequest.current = controller;
     setError("");
-    setPending(true);
+    setProgress(initialProgress);
     try {
       const result = await api.reviewWork({
         action: "review", scope: scopeOf(lesson), lesson_id: lesson.id, assignment_id: chosen.id,
         submission_ref: file.reference, submission_name: file.name, submission: file.body,
-      }, controller.signal);
+      }, controller.signal, event => {
+        if (!controller.signal.aborted) setProgress(current => current && updateProgress(current, event));
+      });
       if (!controller.signal.aborted) { setSelected(result.approval_id); refresh(value => value + 1); }
     } catch (reason) {
       if (!controller.signal.aborted) setError(errorText(reason));
     } finally {
-      if (!controller.signal.aborted) setPending(false);
+      if (!controller.signal.aborted) setProgress(null);
     }
   }
 
@@ -95,7 +98,8 @@ export function LessonReviews({ lesson, requested }: { lesson: Lesson; requested
           <small>{item.status === "confirmed" ? "Оценка сохранена" : item.status === "pending" ? "Проект отзыва" : "Закрытый отзыв"}</small></span>
       </button>)}
     </aside>
-    {review ? <div className="lesson-review-preview"><ArtifactCard artifact={toArtifact(review)} onChange={() => refresh(value => value + 1)} /></div>
+    {progress ? <article className="draft-editor"><AgentProgressView progress={progress} label="Проверяем работу…" /></article>
+      : review ? <div className="lesson-review-preview"><ArtifactCard artifact={toArtifact(review)} onChange={() => refresh(value => value + 1)} /></div>
       : data && <p className="muted">Проверенные работы этой пары появятся здесь.</p>}
   </section>;
 }

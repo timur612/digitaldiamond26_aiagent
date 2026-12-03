@@ -1,4 +1,4 @@
-import { api, type AgentPayload, type AgentRequest, type Approval } from "./api";
+import { api, type AgentPayload, type AgentProgressEvent, type AgentRequest, type Approval } from "./api";
 import { clockTime, formatDay, lessonTime, minutes, shiftDay, weekStart } from "./dates";
 import type { Action, AgentResponse, Artifact, Attachment, ChatSession, Course, Lesson, LessonAnswer, Source, ToolCall } from "./types";
 import { scopeOf } from "./utils";
@@ -12,6 +12,19 @@ export const actions: Record<Action, string> = {
   announcement: "Подготовить объявление",
   review: "Проверить работу студента",
 };
+
+export interface AgentProgress {
+  searches: string[];
+  text: string;
+}
+
+export const initialProgress: AgentProgress = { searches: [], text: "" };
+
+export function updateProgress(progress: AgentProgress, event: AgentProgressEvent): AgentProgress {
+  if (event.type === "preview") return { ...progress, text: event.text };
+  const searches = event.active ? [...progress.searches, event.id] : progress.searches.filter(id => id !== event.id);
+  return { ...progress, searches };
+}
 
 export function makePrompt(action: Action, lesson?: Lesson) {
   if (action === "schedule") return actions.schedule;
@@ -40,7 +53,7 @@ export function toArtifact(result: Approval, previousKind?: Artifact["kind"]): A
     id: result.approval_id, status: result.status, canConfirm: result.can_confirm,
     kind: previousKind === "presentation" ? previousKind : preview.kind ?? "review",
     title: preview.title ?? preview.assignment_title ?? "Отзыв о работе",
-    body: preview.body, dueAt: preview.due_at, points: preview.points,
+    body: preview.body, slides: preview.slides, dueAt: preview.due_at, points: preview.points,
     maxPoints: preview.max_points, criteria: preview.criteria,
   };
 }
@@ -133,6 +146,7 @@ export interface AgentInput {
 
 export async function sendToAgent(
   input: AgentInput, signal: AbortSignal, onTool: (call: ToolCall) => void, onThread: (id: string) => void,
+  onProgress: (event: AgentProgressEvent) => void,
 ): Promise<{ response: AgentResponse; approvalId?: string }> {
   const { text, action, day, teaching, session, files, assignment } = input;
   const lesson = session.lesson;
@@ -177,6 +191,7 @@ export async function sendToAgent(
     calls.set(call.name, call);
     onTool(call);
   }
+  const handlers = { onTool: update, onProgress };
   update(tool(name, "running"));
 
   try {
@@ -189,7 +204,7 @@ export async function sendToAgent(
       if ((request.action === "draft" && request.instructions.length > 16000) || (request.action === "review" && request.submission.length > 16000)) {
         throw new Error("Сократите текст запроса и вложений до 16 000 символов.");
       }
-      const payload = await api.run(request, signal, update);
+      const payload = await api.run(request, signal, handlers);
       response = formatPayload(payload, day, scope, action);
       response.modelUsed = request.action === "draft" || request.action === "review";
       approvalId = response.artifact?.kind !== "review" ? response.artifact?.id : undefined;
@@ -197,7 +212,7 @@ export async function sendToAgent(
       if (fullText.length > 2000) throw new Error("Для свободного диалога доступно до 2 000 символов вместе с вложениями.");
       const thread = session.threadId ?? (await api.conversation(session.approvalId, signal)).thread_id;
       onThread(thread);
-      const turn = await api.turn(thread, fullText, signal, update);
+      const turn = await api.turn(thread, fullText, signal, handlers);
       response = turn.result ? formatPayload(turn.result, day, scope) : { text: "" };
       response.text = [turn.answer || response.text, turn.question || (!turn.result && turn.note)].filter(Boolean).join("\n\n")
         || "Уточните запрос или выберите действие.";

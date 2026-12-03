@@ -206,7 +206,8 @@ def matches(version, digest, revision):
     return version and version["sha256"] == digest and version["pipeline_revision"] == revision
 
 
-def store_version(connection, course, relative, path, digest, archive, sig, revision, parsed, metadata, *, allow_empty=False):
+def store_version(connection, course, relative, path, digest, archive, sig, revision, parsed, metadata, *,
+                  allow_empty=False, restore_archived=False):
     title = metadata.get("title") or path.stem
     group = metadata.get("group")
     kind = "assignment" if metadata.get("type") == "assignment" else "lecture"
@@ -229,9 +230,11 @@ def store_version(connection, course, relative, path, digest, archive, sig, revi
             (course, group, kind, title, relative, taught_on),
         )
         doc = connection.execute(
-            "SELECT id FROM documents WHERE course_id = %s AND relative_path = %s FOR UPDATE",
+            "SELECT id, archived_at FROM documents WHERE course_id = %s AND relative_path = %s FOR UPDATE",
             (course, relative),
         ).fetchone()
+        if doc["archived_at"] is not None and not restore_archived:
+            return "archived", None
         if signature(path) != sig:
             raise RuntimeError("Source changed before indexing")
         active = current_version(connection, course, relative)
@@ -291,7 +294,8 @@ def ingest_one(connection, engine, course, relative, path, store, metadata=None)
         parsed = engine.parse(archive, metadata.get("type", ""))
         outcome, version_id = store_version(connection, course, relative, path, digest, archive, sig, revision,
                                             parsed, metadata)
-    index_semantics(connection, version_id)
+    if version_id is not None:
+        index_semantics(connection, version_id)
     return outcome, sig
 
 

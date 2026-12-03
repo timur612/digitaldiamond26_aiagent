@@ -125,25 +125,54 @@ def list_materials(db: Database, teacher_id: int, scope: Scope):
 
 
 def material_file(db: Database, teacher_id: int, scope: Scope, document_id: str, *, calendar: bool = False):
-    with db.connect() as connection:
-        require_scope(connection, teacher_id, scope)
-        if db.dsn:
-            sql = f"""SELECT f.storage_path, f.format, v.structured->'manifest'->>'type' AS type,
-                             coalesce(v.structured->'manifest'->>'path', d.relative_path) AS filename
-                      {PG_FILES} WHERE {PG_FILE_SCOPE} AND d.id = %s"""
-        else:
-            sql = f"""SELECT f.storage_path, f.format, m.manifest ->> 'type' AS type,
-                             m.manifest ->> 'path' AS filename
-                      {SQLITE_FILES} WHERE {SQLITE_FILE_SCOPE} AND d.id = ?"""
-        row = connection.execute(sql, (scope.course_id, scope.group_id, document_id)).fetchone()
+    row = original_material(db, teacher_id, scope, document_id)
     if row and (not calendar or row["format"] == ".xlsx" and row["type"] == "calendar_plan"):
-        path = Path(row["storage_path"])
-        if path.is_file():
-            return path, Path((row["filename"] or path.name).replace("\\", "/")).name or path.name
+        return row["path"], row["filename"]
     raise NotFound("Календарно-тематический план не найден" if calendar else "Оригинал файла недоступен")
 
 
-def require_upload_scope(connection, db: Database, teacher_id: int, scope: Scope, *, shared: bool, lock: bool = False):
+def original_material(db: Database, teacher_id: int, scope: Scope, document_id: str, *, with_body: bool = False):
+    with db.connect() as connection:
+        require_scope(connection, teacher_id, scope)
+        body = (", v.body" if db.dsn else ", d.body") if with_body else ""
+        if db.dsn:
+            sql = f"""SELECT f.storage_path, f.format, v.structured->'manifest'->>'type' AS type,
+                             coalesce(v.structured->'manifest'->>'path', d.relative_path) AS filename {body}
+                      {PG_FILES} WHERE {PG_FILE_SCOPE} AND d.id = %s"""
+        else:
+            sql = f"""SELECT f.storage_path, f.format, m.manifest ->> 'type' AS type,
+                             m.manifest ->> 'path' AS filename {body}
+                      {SQLITE_FILES} WHERE {SQLITE_FILE_SCOPE} AND d.id = ?"""
+        row = connection.execute(sql, (scope.course_id, scope.group_id, document_id)).fetchone()
+    if row:
+        path = Path(row["storage_path"])
+        if path.is_file():
+            filename = Path((row["filename"] or path.name).replace("\\", "/")).name or path.name
+            return dict(row, path=path, filename=filename)
+
+
+def remove_material(db: Database, teacher_id: int, scope: Scope, document_id: str):
+    with db.connect(write=True) as connection:
+        require_scope(connection, teacher_id, scope, lock=True)
+        params = (scope.course_id, scope.group_id, document_id)
+        if db.dsn:
+            row = connection.execute(
+                f"SELECT d.group_id {PG_FILES} WHERE {PG_FILE_SCOPE} AND d.id = %s FOR UPDATE OF d", params,
+            ).fetchone()
+        else:
+            row = connection.execute(SQLITE_MATERIALS + " AND d.id = ?", params).fetchone()
+        if row is None:
+            raise NotFound("Материал не найден")
+        if row["group_id"] is None:
+            require_material_scope(connection, db, teacher_id, scope, shared=True, lock=True, operation="удаления")
+        if db.dsn:
+            connection.execute("UPDATE documents SET archived_at = now() WHERE id = ?", (document_id,))
+        else:
+            connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+
+
+def require_material_scope(connection, db: Database, teacher_id: int, scope: Scope, *, shared: bool,
+                           lock: bool = False, operation: str = "загрузки"):
     require_scope(connection, teacher_id, scope, lock=lock)
     if not shared:
         return
@@ -160,7 +189,7 @@ def require_upload_scope(connection, db: Database, teacher_id: int, scope: Scope
             if row["group_id"] != scope.group_id:
                 require_scope(connection, teacher_id, Scope(course_id=scope.course_id, group_id=row["group_id"]), lock=lock)
     except Forbidden as exc:
-        raise Forbidden("Для загрузки общего материала нужен доступ ко всем группам дисциплины") from exc
+        raise Forbidden(f"Для {operation} общего материала нужен доступ ко всем группам дисциплины") from exc
 
 
 def calendar_date(connection, scope, data):
@@ -209,7 +238,7 @@ def store_mock(connection, scope, key, digest, archive, size, metadata, body):
 def upload_material(db: Database, teacher_id: int, data: MaterialInput, filename: str, file: BinaryIO):
     scope = Scope(course_id=data.course_id, group_id=data.group_id)
     with db.connect() as connection:
-        require_upload_scope(connection, db, teacher_id, scope, shared=data.shared)
+        require_material_scope(connection, db, teacher_id, scope, shared=data.shared)
     name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
     suffix = Path(name).suffix.lower()
     if suffix not in EXTENSIONS:
@@ -238,7 +267,7 @@ def upload_material(db: Database, teacher_id: int, data: MaterialInput, filename
         key = hashlib.sha256(f"{scope.course_id}\0{group or ''}\0{data.id}".encode()).hexdigest()
         relative = f"uploads/{key}"
         with db.connect(write=True) as connection:
-            require_upload_scope(connection, db, teacher_id, scope, shared=data.shared, lock=True)
+            require_material_scope(connection, db, teacher_id, scope, shared=data.shared, lock=True)
             course = connection.execute("SELECT name FROM courses WHERE id = ?", (scope.course_id,)).fetchone()
             metadata = data.model_dump(mode="json", exclude_none=True, exclude={"group_id", "shared"})
             metadata.update(schema_version="1.0", group=group, course_title=course["name"],
@@ -251,7 +280,7 @@ def upload_material(db: Database, teacher_id: int, data: MaterialInput, filename
                     metadata["taught_on"] = day
                 revision = file_revision(engine, suffix, metadata)
                 _, version_id = store_version(connection, scope.course_id, relative, path, digest, archive,
-                                              signature, revision, parsed, metadata, allow_empty=True)
+                                              signature, revision, parsed, metadata, allow_empty=True, restore_archived=True)
                 index_semantics(connection, version_id)
                 if fragments:
                     connection.execute(

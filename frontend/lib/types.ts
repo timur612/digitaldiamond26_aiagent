@@ -59,6 +59,7 @@ export interface Artifact {
   title: string;
   kind: DraftKind | "review";
   body?: string;
+  slides?: Slide[];
   status: "pending" | "confirmed" | "cancelled" | "expired";
   dueAt?: string | null;
   canConfirm: boolean;
@@ -102,6 +103,7 @@ export interface ChatSession {
   messages: Message[];
   lesson?: Lesson;
   threadId?: string;
+  threadIds?: string[];
   approvalId?: string;
 }
 
